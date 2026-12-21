@@ -904,7 +904,8 @@ body.is-touch #challenge {top:64px;left:12px;transform:none}
 .palette summary {padding:9px 0;border-block:1px solid var(--rule);justify-content:space-between;font-size:14px}
 .palette summary::after {content:'+';font-size:18px}
 .palette[open] summary::after {content:'−'}
-.palette .cust-card {padding-top:14px}
+.palette .cust-card {padding:14px 0 12px}
+.palette-note {font-size:12px;line-height:1.4;color:#45615b}
 .customizer-sidebar {gap:clamp(12px,2.3vh,24px)}
 #ultimate {display:flex;align-items:center;gap:9px;position:absolute;right:24px;bottom:75px;pointer-events:auto;background:#153632ed;color:#fff5dc;border:0;padding:10px 14px;border-radius:4px;font:600 14px system-ui}
 #ultimate::after {content:'';position:absolute;bottom:0;left:0;width:var(--fill);height:3px;background:#edb852}
@@ -913,3 +914,5 @@ body.is-touch #challenge {top:64px;left:12px;transform:none}
 body.is-touch #ultimate {bottom:175px;right:14px;font-size:12px}
 body.is-touch #ultimate kbd {display:none}
 @media(max-height:500px){body.is-touch #ultimate {bottom:120px}}
+.traits{display:grid;gap:4px;color:#254941;font:600 12px/1.4 system-ui}
+#wind{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}

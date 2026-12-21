@@ -1,10 +1,12 @@
 // One vertex-coloured mesh per tree, shared among trees of the same variety.
+// Near trees use full canopy whorls; distant trees switch to a lightweight silhouette LOD.
 class Forest {
     constructor() {
         this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, flatShading: true });
-        this.shapes = Array.from({ length: 12 }, (_, n) => this.grow(n));
+        this.shapes = Array.from({ length: 12 }, (_, n) => this.grow(n, false));
+        this.farShapes = Array.from({ length: 12 }, (_, n) => this.grow(n, true));
     }
-    grow(n) {
+    grow(n, lowDetail = false) {
         let seed = 981 + n * 331;
         const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
         const xyz = [],
@@ -39,62 +41,111 @@ class Forest {
                 0x16483e, 0x24503d, 0x1c544a, 0x346746, 0x376245, 0x205141, 0x54742f, 0x658237, 0x377450, 0xdb6227, 0xf59a2e,
                 0xb84525,
             ][n];
-        rings(
-            [
-                [0, -0.09, 0, 0.107],
-                [0, 0.11, 0, 0.058],
-                [0.024, 0.38, 0, 0.038],
-                [0, pine ? 0.97 : 0.78, 0, 0.007],
-            ],
-            bark,
-            7,
-            0.16,
-        );
-        if (pine) {
-            for (let i = 0; i < 7; i++) {
-                const y = 0.23 + i * 0.097,
-                    r = (0.25 - 0.024 * i) * (n < 3 ? 0.8 : 1);
-                rings(
-                    [
-                        [0, y + 0.05, 0, 0.02],
-                        [0, y, 0, r],
-                        [0.008, y + 0.081, 0, r * 0.74],
-                        [0, y + 0.22, 0, 0.001],
-                    ],
-                    leaf,
-                    13,
-                    0.43,
-                );
+        if (lowDetail) {
+            rings(
+                [
+                    [0, -0.09, 0, 0.095],
+                    [0, 0.26, 0, 0.048],
+                    [0, pine ? 0.88 : 0.68, 0, 0.01],
+                ],
+                bark,
+                4,
+                0.1,
+            );
+            if (pine) {
+                for (let i = 0; i < 3; i++) {
+                    const y = 0.22 + i * 0.23,
+                        r = (0.255 - 0.052 * i) * (n < 3 ? 0.82 : 1.02);
+                    rings(
+                        [
+                            [0, y, 0, r],
+                            [0, y + 0.14, 0, r * 0.66],
+                            [0, y + 0.34, 0, 0.004],
+                        ],
+                        leaf,
+                        5,
+                        0.28,
+                    );
+                }
+            } else {
+                for (let i = 0; i < 3; i++) {
+                    const a = i * 2.15 + n * 0.4,
+                        r = i === 2 ? 0.03 : 0.15;
+                    const x = Math.sin(a) * r,
+                        z = Math.cos(a) * r,
+                        y = 0.56 + i * 0.14,
+                        size = 0.24 - i * 0.025 + 0.04 * rand();
+                    rings(
+                        [
+                            [x, y - 0.13, z, 0.02],
+                            [x, y, z, size],
+                            [x, y + 0.13, z, size * 0.84],
+                            [x, y + 0.24, z, 0.015],
+                        ],
+                        leaf,
+                        5,
+                        0.24,
+                    );
+                }
             }
         } else {
-            for (let i = 0; i < 10; i++) {
-                const a = i * 2.4,
-                    r = i === 9 ? 0 : 0.24 * (1 - i * 0.06);
-                const x = Math.sin(a) * r,
-                    z = Math.cos(a) * r,
-                    y = 0.53 + i * 0.045;
-                rings(
-                    [
-                        [0, 0.23 + i * 0.027, 0, 0.035],
-                        [x * 0.71, y - 0.16, z * 0.71, 0.022],
-                        [x, y, z, 0.009],
-                    ],
-                    bark,
-                    5,
-                    0.2,
-                );
-                const size = 0.165 + 0.08 * rand();
-                rings(
-                    [
-                        [x, y - 0.081, z, 0.014],
-                        [x, y, z, size],
-                        [x, y + 0.09, z, size * 0.87],
-                        [x, y + 0.171, z, 0.012],
-                    ],
-                    leaf,
-                    9,
-                    0.32,
-                );
+            rings(
+                [
+                    [0, -0.09, 0, 0.107],
+                    [0, 0.11, 0, 0.058],
+                    [0.024, 0.38, 0, 0.038],
+                    [0, pine ? 0.97 : 0.78, 0, 0.007],
+                ],
+                bark,
+                7,
+                0.16,
+            );
+            if (pine) {
+                for (let i = 0; i < 7; i++) {
+                    const y = 0.23 + i * 0.097,
+                        r = (0.25 - 0.024 * i) * (n < 3 ? 0.8 : 1);
+                    rings(
+                        [
+                            [0, y + 0.05, 0, 0.02],
+                            [0, y, 0, r],
+                            [0.008, y + 0.081, 0, r * 0.74],
+                            [0, y + 0.22, 0, 0.001],
+                        ],
+                        leaf,
+                        13,
+                        0.43,
+                    );
+                }
+            } else {
+                for (let i = 0; i < 10; i++) {
+                    const a = i * 2.4,
+                        r = i === 9 ? 0 : 0.24 * (1 - i * 0.06);
+                    const x = Math.sin(a) * r,
+                        z = Math.cos(a) * r,
+                        y = 0.53 + i * 0.045;
+                    rings(
+                        [
+                            [0, 0.23 + i * 0.027, 0, 0.035],
+                            [x * 0.71, y - 0.16, z * 0.71, 0.022],
+                            [x, y, z, 0.009],
+                        ],
+                        bark,
+                        5,
+                        0.2,
+                    );
+                    const size = 0.165 + 0.08 * rand();
+                    rings(
+                        [
+                            [x, y - 0.081, z, 0.014],
+                            [x, y, z, size],
+                            [x, y + 0.09, z, size * 0.87],
+                            [x, y + 0.171, z, 0.012],
+                        ],
+                        leaf,
+                        9,
+                        0.32,
+                    );
+                }
             }
         }
         const geo = new THREE.BufferGeometry();
@@ -105,7 +156,8 @@ class Forest {
         return geo;
     }
     plant(kind, height, variant) {
-        const tree = new THREE.Mesh(this.shapes[kind * 3 + variant], this.material);
+        const variety = kind * 3 + variant;
+        const tree = new THREE.Mesh(this.shapes[variety], this.material);
         tree.scale.setScalar(height);
         tree.receiveShadow = true;
         return tree;

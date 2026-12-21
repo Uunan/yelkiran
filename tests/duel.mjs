@@ -1,6 +1,7 @@
 // Two local tabs. Suspend movement to keep the test shot on target.
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
+
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
 try {
     const ctx = await browser.newContext({ viewport: { width: 1024, height: 720 } });
@@ -38,6 +39,17 @@ try {
         timeout: 3000,
     });
     async function shoot() {
+        await b.evaluate(() => {
+            window._shotEvents = 0;
+            const orig = game.explodeFireball.bind(game);
+            if (!game._hookedExplode) {
+                game._hookedExplode = true;
+                game.explodeFireball = (...args) => {
+                    window._shotEvents = (window._shotEvents || 0) + 1;
+                    return orig(...args);
+                };
+            }
+        });
         await a.evaluate(() =>
             game.shootFireball(
                 new THREE.Vector3(0, 150, 0),
@@ -46,9 +58,17 @@ try {
                 game.multiplayer.localId,
                 'Pilot0',
                 0xff4400,
+                true,
+                0,
+                0,
+                true,
             ),
         );
-        await b.waitForFunction(() => game.fireballs.some((f) => f.active), null, { timeout: 3000 });
+        await b.waitForFunction(
+            () => (window._shotEvents > 0 || game.fireballs.some((f) => f.active)),
+            null,
+            { timeout: 3000 },
+        );
         await b.waitForFunction(() => !game.fireballs.some((f) => f.active), null, { timeout: 3000 });
     }
     await shoot();

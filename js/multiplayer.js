@@ -635,7 +635,7 @@ class MultiplayerManager {
             if (this.game && this.game.shootFireball) {
                 const origin = new THREE.Vector3(data.origin[0], data.origin[1], data.origin[2]);
                 const dir = new THREE.Vector3(data.dir[0], data.dir[1], data.dir[2]);
-                this.game.shootFireball(origin, dir, data.speed, data.senderId, data.shooterName, data.color, false);
+                this.game.shootFireball(origin, dir, data.speed, data.senderId, data.shooterName, data.color, false, data.breed ?? 0, data.hand, !!data.ulti);
                 if (window.soundSystem) window.soundSystem.playFireballLaunch();
             }
             return;

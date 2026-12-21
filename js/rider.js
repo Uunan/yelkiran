@@ -4,6 +4,8 @@ class Rider {
         this.gender = gender;
         this.group = new THREE.Group();
         this.clock = 0;
+        this._mountGirth = 1;
+        this._mountScale = 1;
         this.build();
     }
     build() {
@@ -15,7 +17,7 @@ class Rider {
             fabric = (this.fabric = paint(0xad3220));
         fabric.side = THREE.DoubleSide;
         const w = this.gender === 'female' ? 0.88 : 1;
-        oval(this.group, leather, 0, 0.05, 0, 0.91, 0.22, 1.12);
+        this.saddle = oval(this.group, leather, 0, 0.05, 0, 0.91, 0.22, 1.12);
         const chest = (this.chest = node(this.group, 0, 0.21, 0));
         sweep(chest, armor, [
             [0, 0, 0, 0.39, 0.32],
@@ -41,6 +43,7 @@ class Rider {
             [0, 0.86, 0.56, 0.077],
             [0, 0.52, 0.82, 0.003],
         ]);
+        this.legs = [];
         for (const s of [-1, 1]) {
             oval(head, armor, s * 0.23, 0.22, -0.17, 0.14, 0.21, 0.2);
             oval(head, brass, s * 0.35, 0.35, 0, 0.04, 0.112, 0.114);
@@ -63,17 +66,19 @@ class Rider {
                 ],
                 6,
             );
-            sweep(this.group, leather, [
-                [0.26 * s, 0.26, 0.04, 0.24],
-                [0.85 * s, 0.08, -0.47, 0.21],
-                [1.1 * s, -0.29, -0.61, 0.19],
+            const leg = node(this.group, 0.26 * s, 0.26, 0.04);
+            sweep(leg, leather, [
+                [0, 0, 0, 0.24],
+                [0.59 * s, -0.18, -0.51, 0.21],
+                [0.84 * s, -0.55, -0.65, 0.19],
             ]);
-            sweep(this.group, armor, [
-                [1.1 * s, -0.25, -0.61, 0.2],
-                [1.36 * s, -0.62, -0.26, 0.16],
-                [1.46 * s, -0.95, -0.15, 0.13],
+            sweep(leg, armor, [
+                [0.84 * s, -0.51, -0.65, 0.2],
+                [1.1 * s, -0.88, -0.3, 0.16],
+                [1.2 * s, -1.21, -0.19, 0.13],
             ]);
-            oval(this.group, leather, 1.46 * s, -0.97, -0.29, 0.16, 0.15, 0.28);
+            oval(leg, leather, 1.2 * s, -1.23, -0.33, 0.16, 0.15, 0.28);
+            this.legs.push({ node: leg, s });
         }
         this.cape = cloth(chest, fabric, 12, 14);
         const canvas = document.createElement('canvas');
@@ -86,7 +91,24 @@ class Rider {
         this.nameSprite.scale.set(5, 0.86, 1);
         this.group.add(this.nameSprite);
         this.setName(this.name);
+        this.fitMount(this._mountGirth, this._mountScale);
         this.update(0, 0, 0, 0, 0, 1);
+    }
+    // Adapt saddle width and rider leg splay so boots rest cleanly on tiny (0.64x) and giant (1.52x) flanks.
+    fitMount(girth = 1, riderScale = 1) {
+        this._mountGirth = girth;
+        this._mountScale = riderScale;
+        if (!this.saddle || !this.legs) return;
+        const flankInRider = (1.34 * girth) / Math.max(0.4, riderScale);
+        this.saddle.scale.set(THREE.MathUtils.clamp(flankInRider * 0.72, 0.64, 1.48), 0.22, 1.12);
+        const hipX = THREE.MathUtils.clamp(flankInRider * 0.21, 0.22, 0.46);
+        // Solve leg abduction angle around Z so the boot touches the mount's ribcage without clipping or floating.
+        const desiredOffset = THREE.MathUtils.clamp(flankInRider + 0.12 - hipX, 0.56, 1.72);
+        const splay = THREE.MathUtils.clamp((desiredOffset - 1.2) / 1.18, -0.48, 0.52);
+        for (const { node: leg, s } of this.legs) {
+            leg.position.x = hipX * s;
+            leg.rotation.z = s * splay;
+        }
     }
     setName(name) {
         this.name = name;

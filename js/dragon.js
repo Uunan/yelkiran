@@ -43,6 +43,24 @@ const BREEDS = [
     length,
 }));
 
+// Relative body length, level boost speed (m/s), handling, neck length, head profile.
+const FORMS=[
+    ['Orta',1,140,1,1,1,'Kor kuyruğu',0xff641e],
+    ['İri',1.24,126,.86,1.14,.96,'Buz mızrağı',0x65ddff],
+    ['Minik',.64,185,1.47,.8,.81,'Çatal şimşek',0x9f78ff],
+    ['Küçük',.82,160,1.22,1.32,.86,'Yaprak oku',0x8ad938],
+    ['Hafif',.73,174,1.36,.89,1.13,'Rüzgâr burgusu',0x43efff],
+    ['Dev',1.52,109,.69,.68,1.23,'Lav çekirdeği',0xff3c0b],
+    ['Heybetli',1.16,132,.93,1.18,1.05,'Güneş çarkı',0xffb617],
+    ['Uzun',1.10,135,.96,1.49,.76,'Çift akıntı',0x238aff],
+    ['Çevik',.91,151,1.12,.74,1.17,'Dikenli ok',0xff3586],
+    ['Büyük',1.33,118,.78,1.22,.91,'Ay hilali',0xc0acff]
+];
+BREEDS.forEach((b,i)=>{
+    const [frame,size,topSpeed,agility,neck,head,shot,flame]=FORMS[i];
+    Object.assign(b,{frame,size,topSpeed,agility,neck,head,shot,flame});
+});
+
 class Dragon {
     constructor(type = 0) {
         this.group = new THREE.Group();
@@ -59,6 +77,8 @@ class Dragon {
         if (this.rider) this.rig.remove(this.rider.group);
         Rig.dispose(this.rig);
         this.breed = b;
+        this.rig.scale.setScalar(b.size);
+        this.hitRadiusSq=Math.pow(8*Math.sqrt(b.size),2);
         const { node, oval, sweep, paint } = Rig;
         const skin = (this.skin = paint(b.scale, 0.18, 0.43));
         const shield = (this.shield = paint(b.wing, 0.36, 0.33));
@@ -134,6 +154,8 @@ class Dragon {
             }
         }
         const h = (this.headGroup = node(this.neck, 0, 2.19, -3.07));
+        this.neck.scale.set(1,Math.sqrt(b.neck),b.neck);
+        h.scale.set(b.head,1/Math.sqrt(b.neck),1/(b.neck*b.head));
         sweep(
             h,
             skin,
@@ -155,6 +177,7 @@ class Dragon {
             [0, 0.04, -2.23, 0.35, 0.07],
         ]);
         this.mouthPoint = node(h, 0, -0.31, -2.8);
+        this.mouthPoint.name = 'mouth';
         this.wings = [];
         this.legs = [];
         for (const s of [-1, 1]) {
@@ -307,6 +330,19 @@ class Dragon {
                     [s * 0.54, 0, 1.29, 0.46, 0.09],
                     [s * (b.id === 7 ? 1.91 : 1), 0.09, 2.34, 0.005],
                 ]);
+        // Distinct silhouettes: ice plates, extra flight fins, leaf fans and a heavy carapace.
+        for(const side of [-1,1]) {
+            const n=[2,5,2,6,4,6,5,7,6,3][b.id];
+            for(let j=0;j<n;j++){
+                const k=j/n;
+                if(b.id===5) oval(torso,shield,side*1.51,.31,-1.65+j*.64,.68,.83,.65);
+                else if([3,4,6,9].includes(b.id)){
+                    const leaf=oval(torso,j%2?skin:sail,side*(1.24+k*1.5),.65+k*.64,1+k*2,.54,.14,1.55);
+                    leaf.rotation.set(-.36,side*(.33+k*.57),side*.4);
+                } else sweep(torso,b.id===1?ivory:b.id===8?horn:shield,[[side*1,.48,1+k,.32],[side*(1.5+k),.82,1.5+k,.22],[side*(2+k),b.id===7?.2:1.9-k,2+k*2,.004]]);
+            }
+        }
+        Rig.batch(this.rig);
         if (this.rider) this.setRider(this.rider);
         this.update(0, 0, false, 0, 0, false, 0, 'ground');
     }
@@ -477,7 +513,11 @@ class Dragon {
     setRider(rider) {
         this.rider = rider;
         this.rig.add(rider.group);
-        rider.group.position.set(0, 1.14, 0.04);
+        const s = 1 / Math.pow(this.breed.size, 0.78);
+        const lift = this.breed.id === 5 ? 0.14 : 0;
+        rider.group.position.set(0, 1.12 + 0.06 * this.breed.girth + lift, 0.04);
+        rider.group.scale.setScalar(s);
+        rider.fitMount?.(this.breed.girth + lift * 1.1, s);
     }
     setCustomization({ type, scale, wing, eye }) {
         if (Number.isInteger(type) && BREEDS[type]) this.setBreed(type);
@@ -499,7 +539,7 @@ class Dragon {
         const f = this.fold,
             run = f * Math.min(1, abs(walk) / 8);
         this.stride += walk * dt * 1.04;
-        this.flapPhase += dt * (boost ? 8.2 : flap ? 5.6 : 1.65);
+        this.flapPhase += dt * Math.sqrt(this.breed.agility) * (boost ? 12.4 : flap ? 5.6 : 1.65);
         const targetPower = boost || flap || (!ground && f > 0.12) ? 1 : 0.16;
         this.power = THREE.MathUtils.damp(this.power ?? 0.16, targetPower, 5, dt);
         const power = this.power;

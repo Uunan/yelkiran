@@ -1,8 +1,10 @@
 // Run against the local development server. Never write test events to scores.php.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
 const errors = [];
+
 async function open(options = {}) {
     const p = await browser.newPage(options);
     p.on('pageerror', (e) => errors.push(e.message));
@@ -14,18 +16,24 @@ async function open(options = {}) {
     await p.waitForSelector('#start-screen', { timeout: 15000 });
     return p;
 }
+
 try {
     const page = await open();
     await page.fill('#rider-name-input', 'Deneme');
+
+    // 1. Sky presets & reflection pass
     for (const light of ['night', 'dawn', 'noon', 'dusk', 'auto']) {
         await page.selectOption('#light', light);
         await page.waitForFunction((mode) => game.weather.mode.value === mode && game.weather.frame > 2, light);
-        await page.waitForTimeout(170);
+        await page.waitForTimeout(140);
         console.log(light, await page.evaluate(() => game.weather.uniforms.sun.value.y));
     }
+
+    // 2. All 10 breeds: rig matrices, saddle/leg mount fitting, ground clearance, and UI traits
+    const breedChecks = [];
     for (let i = 0; i < 10; i++) {
         await page.selectOption('#breed', String(i));
-        await page.waitForTimeout(80);
+        await page.waitForTimeout(60);
         const state = await page.evaluate(() => {
             const d = game.dragon;
             d.group.updateMatrixWorld(true);
@@ -33,26 +41,60 @@ try {
             d.group.traverse((obj) => {
                 if (!obj.matrixWorld.elements.every(Number.isFinite)) finite = false;
             });
-            return [d.breed.id, finite, d.rider.group.parent === d.rig];
+            const groundY = game.terrain.getHeight(0, 0);
+            const clearOk = Math.abs(d.group.position.y - (groundY + 2.1 * d.breed.size)) < 0.05;
+            const saddleW = d.rider.saddle.scale.x;
+            const legSplay = d.rider.legs[1].node.rotation.z;
+            const statsText = document.getElementById('breed-stats').textContent;
+            const shotText = document.getElementById('shot').textContent;
+            return {
+                id: d.breed.id,
+                finite,
+                mounted: d.rider.group.parent === d.rig,
+                clearOk,
+                saddleW,
+                legSplay,
+                uiOk: statsText.includes('km/sa') && shotText.includes(d.breed.shot),
+            };
         });
-        assert.deepEqual(state, [i, true, true]);
+        assert.equal(state.id, i);
+        assert(state.finite && state.mounted && state.clearOk && state.uiOk);
+        breedChecks.push(state);
     }
+    // Giant Obsidyen (5) splays rider legs wider in rider-local space than tiny Yıldırım (2)
+    assert(breedChecks[5].legSplay > breedChecks[2].legSplay);
+    assert(breedChecks[5].saddleW > breedChecks[2].saddleW);
+    assert((await page.textContent('.palette-note')).includes('türe özgüdür'));
+
+    // 3. Start flight & verify pause freezes simulation AND eliminates redundant WebGL draws
     await page.selectOption('#breed', '0');
     await page.click('#start-btn');
     await page.keyboard.press('q');
     assert(await page.evaluate(() => game.ultimate.cooldown > 0));
     await page.keyboard.press('p');
+    await page.waitForFunction(() => game.isPaused && game._pauseRendered === true);
     const frozen = await page.evaluate(() => game.ultimate.cooldown);
-    await page.waitForTimeout(240);
+    const pausedCalls = await page.evaluate(async () => {
+        game.renderer.info.autoReset = false;
+        game.renderer.info.reset();
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        const calls = game.renderer.info.render.calls;
+        game.renderer.info.autoReset = true;
+        return calls;
+    });
+    assert.equal(pausedCalls, 0, 'Paused game should perform 0 WebGL draw calls after pause frame');
     assert.equal(await page.evaluate(() => game.ultimate.cooldown), frozen);
     await page.click('#resume-btn');
-    // Exercise every effect with a controlled initial state and advance the simulation clock.
+
+    // 4. All 10 ultimates: gameplay mechanics + 10 distinct bespoke AbilityEffect animations
     const results = await page.evaluate(() => {
         const g = game,
             u = g.ultimate,
             d = g.dragon,
-            results = [];
+            out = [];
         const count = () => g.fireballs.filter((f) => f.active).length;
+        const distinctViews = new Set();
         for (let id = 0; id < 10; id++) {
             for (const f of g.fireballs) f.active = f.group.visible = false;
             d.setBreed(id);
@@ -76,10 +118,21 @@ try {
                 );
             u.update(25);
             const ok = u.cast() && !u.cast();
+
+            // Sample animation mid-flight to verify bespoke view & finite matrices
+            u.effect.show(id, 0.35, 0.5);
+            d.group.updateMatrixWorld(true);
+            const view = u.effect.views[id];
+            let visualOk = Boolean(view && view.root.visible && u.effect.bubble.visible === (id === 1));
+            view?.root.traverse((obj) => {
+                if (!obj.matrixWorld.elements.every(Number.isFinite)) visualOk = false;
+            });
+            distinctViews.add(view?.root);
+
             let effect = false;
             switch (id) {
                 case 0:
-                    effect = count() === 7;
+                    effect = count() === 7 && g.fireballs.filter((f) => f.active).every((f) => f.ulti && f.hand === 0);
                     break;
                 case 1:
                     g.takeDamage(10);
@@ -97,7 +150,7 @@ try {
                     effect = g.isBoosting && g.stamina === 100;
                     break;
                 case 5:
-                    effect = count() === 5 && g.fireballs.filter((f) => f.active).every((f) => f.velocity.y < 0);
+                    effect = count() === 5 && g.fireballs.filter((f) => f.active).every((f) => f.velocity.y < 0 && f.ulti);
                     break;
                 case 6:
                     effect = ring.collected;
@@ -107,21 +160,178 @@ try {
                     effect = count() === 0 && g.stamina === 45;
                     break;
                 case 8:
-                    effect = count() === 12;
+                    effect = count() === 12 && g.fireballs.filter((f) => f.active).every((f) => f.ulti && f.hand === 0);
                     break;
                 case 9:
                     u.update(1.6);
                     effect = d.group.position.y === 265;
                     break;
             }
-            results.push([d.breed.name, ok, effect]);
             u.update(25);
+            if (u.effect.aura.visible) visualOk = false;
+            out.push([d.breed.name, ok, effect, visualOk]);
         }
-        return results;
+        return { rows: out, uniqueCount: distinctViews.size };
     });
-    console.table(results);
-    assert(results.every(([, ok, effect]) => ok && effect));
+    console.table(results.rows);
+    assert.equal(results.uniqueCount, 10);
+    assert(results.rows.every(([, ok, effect, visualOk]) => ok && effect && visualOk));
+
+    // 5. Normal shots (all 10 breeds, S-curve, water/ground lights, low-FPS 100ms hit accuracy)
+    const combatStats = await page.evaluate(() => {
+        const g = game;
+        for (const f of g.fireballs) f.active = f.group.visible = false;
+        const curved = [];
+        for (let id = 0; id < 10; id++) {
+            g.shootFireball(
+                new THREE.Vector3(0, 120, 0),
+                new THREE.Vector3(0, 0, -1),
+                60,
+                g.multiplayer.localId,
+                'Deneme',
+                0x123456, // Legacy colorHex must be ignored in favor of BREEDS[id].flame
+                false,
+                id,
+            );
+            const shot = g.fireballs.find((f) => f.active && f.type === id && f.life === 0);
+            const mid = shot.at(45, new THREE.Vector3());
+            curved.push(
+                shot.color === BREEDS[id].flame &&
+                    !shot.ulti &&
+                    shot.shapeKey === 'n' + id &&
+                    (shot.hand === 1 || shot.hand === -1) &&
+                    Math.abs(mid.x) > 0.5,
+            );
+        }
+        g.updateFireballsAndCombat(0.02);
+        g.weather.render();
+        const lit = g.fireballLights[0].intensity > 0 && g.weather.uniforms.shots.value[0].w > 0;
+
+        // Low-FPS (100 ms single step at >500 m/s = >50 m travel) must still hit a ring on the line of fire
+        for (const f of g.fireballs) f.active = f.group.visible = false;
+        const targetRing = { mesh: new THREE.Group(), crystal: true, radius: 10.5, collected: false };
+        targetRing.mesh.position.set(0, 210, -32);
+        g.terrain.rings.push(targetRing);
+        g.shootFireball(new THREE.Vector3(0, 210, 0), new THREE.Vector3(0, 0, -1), 90, g.multiplayer.localId, 'Deneme', 0, false, 2, 1, true);
+        g.updateFireballsAndCombat(0.1);
+        g.terrain.rings.pop();
+        return { allCurvedAndTinted: curved.every(Boolean), lit, lowFpsHit: targetRing.collected };
+    });
+    assert(combatStats.allCurvedAndTinted && combatStats.lit && combatStats.lowFpsHit);
+
+    // 6. Wingbeat-stepped turbo thrust, upstroke speed retention, turn radius & swept ring passage
+    const flightStats = await page.evaluate(() => {
+        const g = game;
+        g.dragon.setBreed(0);
+        g.applyCustomization();
+        g.locomotionMode = 'flying';
+        g.dragon.group.position.set(0, 260, 0);
+        g.pitch = g.targetPitch = g.roll = g.targetRoll = 0;
+        g.stamina = 100;
+        g.speed = g.cruiseSpeed;
+        g.keys['Space'] = true;
+
+        // Downstroke centered around flapPhase = PI (-cos(PI) = 1)
+        g.dragon.flapPhase = Math.PI - 0.55;
+        const v0 = g.speed;
+        for (let i = 0; i < 6; i++) g.updatePhysics(0.016);
+        const downstrokeGain = g.speed - v0;
+
+        // Upstroke centered around flapPhase = 0 (-cos(0) = -1 -> push = 0)
+        g.dragon.flapPhase = -0.45;
+        const vUpStart = g.speed;
+        for (let i = 0; i < 5; i++) g.updatePhysics(0.016);
+        const upstrokeDrop = vUpStart - g.speed;
+        g.keys['Space'] = false;
+
+        // Turn radius comparison: agile Yıldırım (2) vs heavy Obsidyen (5)
+        const measureTurn = (id) => {
+            g.dragonColors.type = id;
+            g.applyCustomization();
+            g.locomotionMode = 'flying';
+            g.dragon.group.position.set(0, 280, 0);
+            g.yaw = 0;
+            g.roll = 0;
+            g.pitch = 0;
+            g.speed = g.cruiseSpeed;
+            g.keys['KeyA'] = true;
+            for (let i = 0; i < 30; i++) g.updatePhysics(0.02);
+            g.keys['KeyA'] = false;
+            return g.speed / Math.max(0.01, g.yaw / 0.6);
+        };
+        const rSmall = measureTurn(2);
+        const rGiant = measureTurn(5);
+
+        // High-speed, low-FPS (240 m/s * 0.09s = 21.6m per frame) swept ring passage
+        const fastRing = { mesh: new THREE.Group(), radius: 10.5, collected: false };
+        fastRing.mesh.position.set(0, 300, -11);
+        g.terrain.rings.push(fastRing);
+        g.locomotionMode = 'flying';
+        g.yaw = g.pitch = g.roll = 0;
+        g.dragon.group.position.set(0, 300, 0);
+        g._prevDragonPos.set(0, 300, 0);
+        g.dragon.group.position.set(0, 300, -22);
+        g.checkRingCollection();
+        g.terrain.rings.pop();
+
+        return { downstrokeGain, upstrokeDrop, rSmall, rGiant, sweptRingCollected: fastRing.collected };
+    });
+    assert(flightStats.downstrokeGain > 8, 'Turbo downstroke must step speed upward');
+    assert(flightStats.upstrokeDrop >= 0 && flightStats.upstrokeDrop < 0.5, 'Upstroke must preserve gained speed');
+    assert(flightStats.rSmall < flightStats.rGiant, 'Smaller agile dragon must turn tighter than giant dragon');
+    assert(flightStats.sweptRingCollected, 'High-speed ring passage must not tunnel on low FPS');
+
+    // 7. Forest LOD ratio, near/far tree destruction, region streaming & memory stability
+    const worldStats = await page.evaluate(() => {
+        const g = game,
+            t = g.terrain;
+        const nearTris = t.forest.shapes[0].index.count / 3;
+        const farTris = t.forest.farShapes[0].index.count / 3;
+
+        // Pick one near tree (<185m) and one far LOD tree (>220m) and destroy both
+        let nearTree = null,
+            farTree = null;
+        for (const chunk of t.chunks.values()) {
+            for (const tr of chunk.trees) {
+                if (tr.userData.destroyed) continue;
+                const d = Math.hypot(tr.position.x, tr.position.z);
+                if (!nearTree && d < 175) nearTree = tr;
+                if (!farTree && d > 240 && d < 900) farTree = tr;
+            }
+        }
+        const countInstances = () =>
+            t.batches.reduce((sum, pair) => sum + pair[0].count + pair[1].count, 0);
+        t.treeDirty = true;
+        t.refreshForest(0, 0);
+        const beforeInstances = countInstances();
+        if (nearTree) t.destroyTree(nearTree, nearTree.position, 0xff5500);
+        if (farTree) t.destroyTree(farTree, farTree.position, 0xff5500);
+        t.refreshForest(0, 0);
+        const afterInstances = countInstances();
+
+        // Stream across regions and return, checking geometry count stability
+        t.warmup(2000, -2000);
+        for (let i = 0; i < 12; i++) t.update(2000, -2000, 0.016);
+        const midGeos = g.renderer.info.memory.geometries;
+        t.warmup(0, 0);
+        for (let i = 0; i < 12; i++) t.update(0, 0, 0.016);
+        const endGeos = g.renderer.info.memory.geometries;
+
+        return {
+            lodRatio: farTris / nearTris,
+            removedBoth: beforeInstances - afterInstances === (nearTree ? 1 : 0) + (farTree ? 1 : 0),
+            chunkCount: t.chunks.size,
+            geoDelta: Math.abs(endGeos - midGeos),
+        };
+    });
+    assert(worldStats.lodRatio < 0.2, 'Far tree LOD geometry must use <20% triangles of near geometry');
+    assert(worldStats.removedBoth, 'Both near and far LOD trees must break cleanly');
+    assert.equal(worldStats.chunkCount, 49);
+    assert(worldStats.geoDelta <= 10, 'Chunk region transitions must dispose pruned geometries cleanly');
+
     await page.close();
+
+    // 8. Mobile touch viewport
     const phone = await open({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
     await phone.fill('#rider-name-input', 'Mobil');
     await phone.selectOption('#breed', '9');
@@ -129,7 +339,7 @@ try {
     await phone.tap('#ultimate', { timeout: 4000 });
     await phone.waitForFunction(() => game.locomotionMode === 'flying' && game.ultimate.id === 9, null, { timeout: 4000 });
     assert.deepEqual(errors, []);
-    console.log('Desktop and mobile passed');
+    console.log('Desktop, optimization, physics, shots, 10 ultimates, and mobile passed');
 } finally {
     await browser.close();
 }

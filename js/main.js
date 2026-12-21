@@ -104,6 +104,11 @@ class Game {
         this.mouseFlight = false;
         this.mousePos = { x: 0, y: 0 };
 
+        this.windCanvas=document.createElement('canvas');
+        this.windCanvas.id='wind';
+        document.body.append(this.windCanvas);
+        this.windCanvas.width=1000;this.windCanvas.height=600;
+        this.wind=this.windCanvas.getContext('2d');
         this.initThree();
         this.initLights();
         this.initEntities();
@@ -187,6 +192,7 @@ class Game {
 
         this.locomotionMode = 'ground';
         this.dragon.group.position.set(peak.x, startGround + 2.1, peak.z);
+        this._prevDragonPos = this.dragon.group.position.clone();
         this.yaw = 0; // Facing towards the sweeping open valleys and ocean
         this.scene.add(this.dragon.group);
 
@@ -207,6 +213,12 @@ class Game {
     applyCustomization() {
         if (this.dragon) {
             this.dragon.setCustomization(this.dragonColors);
+            const b=this.dragon.breed;
+            this.maxSpeed=b.topSpeed;
+            this.cruiseSpeed=b.topSpeed*.415;
+            this.agility=b.agility;
+            this.clearance=2.1*b.size;
+            if(this.isMenuStudio) this.dragon.group.position.y=this.terrain.getHeight(0,0)+this.clearance;
         }
         if (this.rider) {
             this.rider.setCustomization({
@@ -362,61 +374,17 @@ class Game {
         this.fireballGroup = new THREE.Group();
         this.scene.add(this.fireballGroup);
 
-        const fbCoreGeo = new THREE.SphereGeometry(1.5, 12, 12);
-        const fbHaloGeo = new THREE.SphereGeometry(3.6, 12, 12);
-        const fbCoronaGeo = new THREE.SphereGeometry(5.2, 10, 10);
-
-        for (let i = 0; i < this.maxFireballs; i++) {
-            const grp = new THREE.Group();
-
-            // Inner super-bright plasma core
-            const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-            const core = new THREE.Mesh(fbCoreGeo, coreMat);
-            grp.add(core);
-
-            // Middle blazing halo
-            const haloMat = new THREE.MeshBasicMaterial({
-                color: 0xff5500,
-                transparent: true,
-                opacity: 0.85,
-                blending: THREE.AdditiveBlending
-            });
-            const halo = new THREE.Mesh(fbHaloGeo, haloMat);
-            grp.add(halo);
-
-            // Outer swirling fiery plasma corona
-            const coronaMat = new THREE.MeshBasicMaterial({
-                color: 0xff2200,
-                transparent: true,
-                opacity: 0.50,
-                blending: THREE.AdditiveBlending
-            });
-            const corona = new THREE.Mesh(fbCoronaGeo, coronaMat);
-            grp.add(corona);
-
-            grp.visible = false;
-            this.fireballGroup.add(grp);
-
-            this.fireballs.push({
-                group: grp,
-                core: core,
-                halo: halo,
-                corona: corona,
-                velocity: new THREE.Vector3(),
-                active: false,
-                life: 0,
-                maxLife: 3.2,
-                shooterId: null,
-                shooterName: "",
-                color: 0xff4500
-            });
-        }
+        this.nextHand=1;
+        for(let i=0;i<this.maxFireballs;i++) this.fireballs.push(new Firebolt(this.fireballGroup));
+        this.muzzle=new THREE.PointLight(0xff7733,0,23,2);
+        this.scene.add(this.muzzle);
+        this.litShots=[];
 
         // Dedicated Persistent Fireball Flight Lights Pool (Visible ALWAYS true to prevent GPU shader recompile stutter)
         this.maxFireballLights = 2;
         this.fireballLights = [];
         for (let l = 0; l < this.maxFireballLights; l++) {
-            const fl = new THREE.PointLight(0xff6600, 0, 65);
+            const fl = new THREE.PointLight(0xff6600, 0, 68, 2);
             fl.visible = true; // Permanently visible; only modulate intensity & position to avoid GLSL recompilations
             this.scene.add(fl);
             this.fireballLights.push(fl);
@@ -639,26 +607,18 @@ class Game {
         this.screenShakeIntensity = Math.min(3.5, this.screenShakeIntensity + intensity);
     }
 
-    shootFireball(origin, direction, dragonSpeed, shooterId, shooterName, colorHex, broadcast = true) {
+    shootFireball(origin, direction, dragonSpeed, shooterId, shooterName, colorHex, broadcast = true, type = this.dragon.breed.id, hand = 0, ulti = false) {
         const fb = this.getFreeFireball();
-        if (!fb) return;
-
-        const col = colorHex || this.dragonColors.eye || 0xff6600;
-        fb.group.position.copy(origin);
-        fb.group.visible = true;
-        fb.active = true;
-        fb.life = 0;
-        fb.shooterId = shooterId;
-        fb.shooterName = shooterName;
-        fb.color = col;
-
-        // Update colors to match dragon eye element
-        fb.halo.material.color.setHex(col);
-        fb.corona.material.color.setHex(col);
-
-        // Velocity: forward speed + 165 units/sec
-        const dir = direction.clone().normalize();
-        fb.velocity.copy(dir.multiplyScalar(dragonSpeed + 165));
+        if (!fb || !Number.isFinite(dragonSpeed) || !Number.isFinite(direction.lengthSq()) || direction.lengthSq() < 0.01) return;
+        if (!Number.isInteger(type) || !BREEDS[type]) type = 0;
+        if (ulti) hand = 0;
+        else if (hand !== 1 && hand !== -1) hand = this.nextHand *= -1;
+        const col = BREEDS[type].flame;
+        fb.launch(origin, direction, dragonSpeed, shooterId, shooterName, col, hand, type, ulti);
+        if (shooterId === this.multiplayer.localId && origin.distanceToSquared(this.dragon.group.position) < 625) {
+            this.muzzle.color.setHex(col);
+            this.muzzle.intensity = ulti ? 6.5 : 5;
+        }
 
         if (broadcast && this.multiplayer) {
             this.multiplayer.broadcastPacket({
@@ -668,6 +628,9 @@ class Game {
                 origin: [origin.x, origin.y, origin.z],
                 dir: [direction.x, direction.y, direction.z],
                 speed: dragonSpeed,
+                breed: type,
+                hand,
+                ulti: !!ulti,
                 color: col
             });
         }
@@ -1134,163 +1097,129 @@ class Game {
         }
     }
 
-    updateFireballsAndCombat(delta) {
-        // 1. Update Fireball Projectiles
-        let flightLightIndex = 0;
+    checkProjectile(fb) {
+        const pos=fb.group.position;
+        // A. Tree Collision Detection & Demolition ("Ateş topları ağaçları patlatabilsin")
+        const hitTree = this.terrain ? this.terrain.checkTreeHit(pos, 3.8) : null;
+        if (hitTree) {
+            this.explodeFireball(pos, fb.color, 'tree');
+            this.terrain.destroyTree(hitTree, pos, fb.color);
+            this.spawnTreeExplosionSplinters(hitTree.position, hitTree.userData.height, fb.color);
+            if(fb.shooterId===this.multiplayer.localId) this.addScore(this.TREE_POINTS, 'Ağaç vuruldu', 'tree');
+            fb.active = false;
+            fb.group.visible = false;
+            return;
+        }
 
-        for (let i = 0; i < this.fireballs.length; i++) {
-            const fb = this.fireballs[i];
-            if (!fb.active) continue;
+        // B. Terrain & Ocean Collision ("Yerleri aşındırsın")
+        const groundY = this.terrain.getHeight(pos.x, pos.z);
+        const effectiveFloor = Math.max(this.terrain.seaLevel, groundY);
+        if (pos.y <= effectiveFloor + 1.4) {
+            const isWater = (groundY < this.terrain.seaLevel - 0.4);
+            this.explodeFireball(pos, fb.color, isWater ? 'water' : 'ground');
 
-            fb.life += delta;
-            if (fb.life >= fb.maxLife) {
+            if (!isWater) {
+                // Dynamic crater erosion and vertex scorching!
+                this.terrain.applyCrater(pos.x, groundY, pos.z, 13.5, 4.2);
+
+                // Add smoldering crater smoke vent
+                this.smolderingCraters.push({
+                    x: pos.x,
+                    y: groundY,
+                    z: pos.z,
+                    timer: 0,
+                    interval: 0.12,
+                    life: 0,
+                    maxLife: 6.5
+                });
+                if (this.smolderingCraters.length > 18) this.smolderingCraters.shift();
+            }
+
+            fb.active = false;
+            fb.group.visible = false;
+            return;
+        }
+
+        // C. Ring Collision (squared distance)
+        let hitRing = false;
+        for (let r = 0; r < this.terrain.rings.length; r++) {
+            const ring = this.terrain.rings[r];
+            if (!ring.collected && ring.crystal && pos.distanceToSquared(ring.mesh.position) < 196) {
+                if(fb.shooterId===this.multiplayer.localId) this.collectRing(ring, true);
+                this.explodeFireball(pos, fb.color, 'air');
                 fb.active = false;
                 fb.group.visible = false;
-                continue;
+                hitRing = true;
+                break;
             }
+        }
+        if (hitRing) return;
 
-            fb.group.position.addScaledVector(fb.velocity, delta);
-            const pos = fb.group.position;
-
-            // Bind persistent fireball light to active fireball (0% shader recompilations)
-            if (flightLightIndex < this.fireballLights.length) {
-                const fl = this.fireballLights[flightLightIndex];
-                fl.position.copy(pos);
-                fl.color.setHex(fb.color);
-                fl.intensity = 3.5;
-                flightLightIndex++;
-            }
-
-            // Rapid pulsing and rotation of blazing flame halo & corona
-            if (fb.halo && fb.corona) {
-                fb.halo.scale.setScalar(1.0 + Math.sin(fb.life * 28.0) * 0.18);
-                fb.corona.scale.setScalar(1.0 + Math.cos(fb.life * 22.0) * 0.22);
-                fb.corona.rotation.z += delta * 12.0;
-            }
-
-            // High-density streaming fire trail sparks (2-3 sparks every single frame - O(1) circular allocator)
-            for (let sp = 0; sp < 2; sp++) {
-                const spark = this.getFreeParticle();
-                if (spark) {
-                    spark.mesh.position.copy(pos);
-                    spark.mesh.visible = true;
-                    spark.life = 0;
-                    spark.maxLife = 0.24 + Math.random() * 0.16;
-                    spark.pType = 'spark';
-                    spark.gravity = 6.0;
-                    spark.velocity.set(
-                        (Math.random() - 0.5) * 8 - fb.velocity.x * 0.08,
-                        (Math.random() - 0.5) * 8 - fb.velocity.y * 0.08,
-                        (Math.random() - 0.5) * 8 - fb.velocity.z * 0.08
-                    );
-                    spark.rotSpeed.set(
-                        (Math.random() - 0.5) * 10,
-                        (Math.random() - 0.5) * 10,
-                        (Math.random() - 0.5) * 10
-                    );
-                    spark.mesh.material.color.setHex((Math.random() < 0.45) ? 0xfffae0 : fb.color);
-                    spark.initialOpacity = 0.88;
-                    spark.initialScale = 0.85;
-                    spark.targetScale = 0.1;
-                    spark.mesh.scale.setScalar(spark.initialScale);
-                    spark.mesh.material.opacity = spark.initialOpacity;
-                }
-            }
-
-            // A. Tree Collision Detection & Demolition ("Ateş topları ağaçları patlatabilsin")
-            const hitTree = this.terrain ? this.terrain.checkTreeHit(pos, 3.8) : null;
-            if (hitTree) {
-                this.explodeFireball(pos, fb.color, 'tree');
-                this.terrain.destroyTree(hitTree, pos, fb.color);
-                this.spawnTreeExplosionSplinters(hitTree.position, hitTree.userData.height, fb.color);
-                this.addScore(this.TREE_POINTS, 'Ağaç vuruldu', 'tree');
-                fb.active = false;
-                fb.group.visible = false;
-                continue;
-            }
-
-            // B. Terrain & Ocean Collision ("Yerleri aşındırsın")
-            const groundY = this.terrain.getHeight(pos.x, pos.z);
-            const effectiveFloor = Math.max(this.terrain.seaLevel, groundY);
-            if (pos.y <= effectiveFloor + 1.4) {
-                const isWater = (groundY < this.terrain.seaLevel - 0.4);
-                this.explodeFireball(pos, fb.color, isWater ? 'water' : 'ground');
-
-                if (!isWater) {
-                    // Dynamic crater erosion and vertex scorching!
-                    this.terrain.applyCrater(pos.x, groundY, pos.z, 13.5, 4.2);
-
-                    // Add smoldering crater smoke vent
-                    this.smolderingCraters.push({
-                        x: pos.x,
-                        y: groundY,
-                        z: pos.z,
-                        timer: 0,
-                        interval: 0.12,
-                        life: 0,
-                        maxLife: 6.5
-                    });
-                    if (this.smolderingCraters.length > 18) this.smolderingCraters.shift();
-                }
-
-                fb.active = false;
-                fb.group.visible = false;
-                continue;
-            }
-
-            // C. Ring Collision (squared distance)
-            let hitRing = false;
-            for (let r = 0; r < this.terrain.rings.length; r++) {
-                const ring = this.terrain.rings[r];
-                if (!ring.collected && ring.crystal && pos.distanceToSquared(ring.mesh.position) < 196) {
-                    this.collectRing(ring, true);
-                    this.explodeFireball(pos, fb.color, 'air');
-                    fb.active = false;
-                    fb.group.visible = false;
-                    hitRing = true;
-                    break;
-                }
-            }
-            if (hitRing) continue;
-
-            // D. Dragon PvP Collision (squared distance)
-            if (fb.shooterId === this.multiplayer.localId) {
-                let hitDragon = false;
-                for (const remote of this.multiplayer.remotePlayers.values()) {
-                    if (pos.distanceToSquared(remote.dragon.group.position) < 64.0) {
-                        this.explodeFireball(pos, fb.color, 'dragon');
-                        fb.active = false;
-                        fb.group.visible = false;
-                        remote.dragon.flashHit();
-
-                        if (remote.isAI) {
-                            remote.health = Math.max(0, (remote.health || 100) - 25);
-                            if (remote.health <= 0) {
-                                this.showNotification(`${remote.name} düşürüldü!`, "#10b981");
-                                this.addScore(this.KILL_POINTS, `${remote.name} düşürüldü!`, 'kill');
-                                remote.health = 100;
-                            }
-                        }
-                        hitDragon = true;
-                        break;
-                    }
-                }
-                if (hitDragon) continue;
-            } else {
-                if (pos.distanceToSquared(this.dragon.group.position) < 64.0) {
+        // D. Dragon PvP Collision (squared distance)
+        if (fb.shooterId === this.multiplayer.localId) {
+            let hitDragon = false;
+            for (const remote of this.multiplayer.remotePlayers.values()) {
+                if (pos.distanceToSquared(remote.dragon.group.position) < remote.dragon.hitRadiusSq) {
                     this.explodeFireball(pos, fb.color, 'dragon');
                     fb.active = false;
                     fb.group.visible = false;
-                    this.takeDamage(25, fb.shooterName, fb.shooterId);
-                    continue;
+                    remote.dragon.flashHit();
+
+                    if (remote.isAI) {
+                        remote.health = Math.max(0, (remote.health || 100) - 25);
+                        if (remote.health <= 0) {
+                            this.showNotification(`${remote.name} düşürüldü!`, "#10b981");
+                            this.addScore(this.KILL_POINTS, `${remote.name} düşürüldü!`, 'kill');
+                            remote.health = 100;
+                        }
+                    }
+                    hitDragon = true;
+                    break;
                 }
             }
+            if (hitDragon) return;
+        } else {
+            if (pos.distanceToSquared(this.dragon.group.position) < this.dragon.hitRadiusSq) {
+                this.explodeFireball(pos, fb.color, 'dragon');
+                fb.active = false;
+                fb.group.visible = false;
+                this.takeDamage(25, fb.shooterName, fb.shooterId);
+                return;
+            }
         }
+    }
 
-        // Dim any unused persistent fireball lights without changing visibility flag
-        for (let k = flightLightIndex; k < this.fireballLights.length; k++) {
-            this.fireballLights[k].intensity = 0;
+    updateFireballsAndCombat(delta) {
+        this.litShots.length=0;
+        for(const fb of this.fireballs) {
+            if(!fb.active) continue;
+            // Bound the distance between collision checks even on a 100 ms frame.
+            const start=fb.life, end=Math.min(fb.maxLife,start+delta);
+            const steps=Math.max(1,Math.ceil((end-start)*fb.speed/2.5));
+            for(let n=1;n<=steps && fb.active;n++){
+                fb.life=start+(end-start)*n/steps;
+                fb.at(fb.life*fb.speed,fb.group.position);
+                this.checkProjectile(fb);
+            }
+            if(!fb.active || end>=fb.maxLife) {
+                fb.active=fb.group.visible=false;
+                continue;
+            }
+            fb.draw();
+            fb.rangeSq=fb.group.position.distanceToSquared(this.camera.position);
+            this.litShots.push(fb);
         }
+        this.litShots.sort((a,b)=>a.rangeSq-b.rangeSq);
+        this.fireballLights.forEach((lamp, i) => {
+            const shot = this.litShots[i];
+            if (!shot) { lamp.intensity = 0; return; }
+            lamp.position.copy(shot.group.position);
+            lamp.color.setHex(shot.color);
+            lamp.intensity = (shot.ulti ? 6.2 : 5.0) + 0.5 * Math.sin(shot.life * 49);
+        });
+        this.muzzle.intensity*=Math.exp(-delta*14);
+        if(this.muzzle.intensity>.02) this.dragon.getMouthWorldPosition(this.muzzle.position);
+        else this.muzzle.intensity=0;
 
         // 2. Update Explosion Flash Lights
         for (let l = 0; l < this.explosionLights.length; l++) {
@@ -1736,6 +1665,8 @@ class Game {
             const b=BREEDS[Number(select.value)];
             document.getElementById('skill').textContent=b.ultimate;
             document.getElementById('effect').textContent=b.description;
+            document.getElementById('breed-stats').textContent=b.frame+' · '+b.size.toFixed(2).replace('.',',')+'× · '+Math.round(b.topSpeed*3.6)+' km/sa';
+            document.getElementById('shot').textContent=b.shot+'  ·  Çeviklik %'+Math.round(b.agility*100);
             this.ultimate.paint();
         };
         for(const b of BREEDS) select.add(new Option(b.name,String(b.id)));
@@ -1812,6 +1743,9 @@ class Game {
                 document.getElementById('hud-rider-gender').textContent = this.riderGender === 'female' ? 'Kadın Süvari' : 'Erkek Süvari';
 
                 this.isPlaying = true;
+                this._prevDragonPos.copy(this.dragon.group.position);
+                this.camOffset.set(0, 5.2, Math.max(21, (this.dragon.breed.length + 9.5) * this.dragon.breed.size));
+                this.updateCamera(1);
                 this.rider.nameSprite.visible=false;
                 document.body.classList.add('is-playing');
                 if (this.crosshairEl) this.crosshairEl.classList.remove('hidden');
@@ -1836,6 +1770,8 @@ class Game {
     togglePause() {
         if (!this.isPlaying) return;
         this.isPaused = !this.isPaused;
+        this._pauseRendered = false;
+        if (!this.isPaused) this.clock.getDelta();
         this.keys = {};
         this.isFiring = this.mouseBoost = false;
         this.touchTurn = this.touchPitch = 0;
@@ -1854,17 +1790,18 @@ class Game {
             this.menuYaw += delta * 0.14;
         }
         const dragonPos = this.dragon.group.position;
+        const size = this.dragon.breed.size;
         // Position camera orbiting around the dragon in studio
-        const dist = this.previewDistance * this.previewZoom * (this.dragon.breed.length>=12 ? 1.1 : 1);
+        const dist = this.previewDistance * this.previewZoom * Math.max(0.92, Math.pow(size, 0.74)) * (this.dragon.breed.length >= 12 ? 1.1 : 1);
         if (this.rider.nameSprite) this.rider.nameSprite.visible = false;
-        const sunset=this.weather.mode.value==='dusk'?Math.PI:0;
-        const camX = dragonPos.x + Math.sin(this.menuYaw+sunset) * Math.cos(this.menuPitch) * dist;
-        const camY = dragonPos.y + Math.sin(this.menuPitch) * dist + 2.5;
-        const camZ = dragonPos.z + Math.cos(this.menuYaw+sunset) * Math.cos(this.menuPitch) * dist;
+        const sunset = this.weather.mode.value === 'dusk' ? Math.PI : 0;
+        const camX = dragonPos.x + Math.sin(this.menuYaw + sunset) * Math.cos(this.menuPitch) * dist;
+        const camY = dragonPos.y + Math.sin(this.menuPitch) * dist + 1.25 + 1.25 * size;
+        const camZ = dragonPos.z + Math.cos(this.menuYaw + sunset) * Math.cos(this.menuPitch) * dist;
 
-        this.dragon.group.rotation.y=-2.32+sunset;
+        this.dragon.group.rotation.y = -2.32 + sunset;
         this.camera.position.set(camX, camY, camZ);
-        this.camera.lookAt(dragonPos.x, dragonPos.y + 1.2, dragonPos.z);
+        this.camera.lookAt(dragonPos.x, dragonPos.y + 1.2 * size, dragonPos.z);
 
         const time = Date.now() * 0.002;
         this.dragon.update(delta * 0.85, 0.1, false, Math.sin(time) * 0.05, 0, false, 0, 'ground', 0, this.terrain);
@@ -1872,13 +1809,14 @@ class Game {
     }
 
     updatePhysics(delta) {
+        this._prevDragonPos.copy(this.dragon.group.position);
         // Fireball Shooting (Ateş Topu fırlatma - works both in flight and on ground)
         if (this.shootCooldown > 0) this.shootCooldown -= delta;
 
         const wantsToShoot = this.keys['KeyE'] || this.isFiring;
         if (wantsToShoot && this.shootCooldown <= 0 && this.stamina >= 10 && !this.isKnockedDown) {
             this.dragon.roar=1;
-            this.shootCooldown = 0.38; // Cadence between fireballs
+            this.shootCooldown = 0.27; // Cadence between fireballs
             this.stamina = Math.max(0, this.stamina - 12);
 
             const mouthPos = this.dragon.getMouthWorldPosition(_MISC_V);
@@ -1937,11 +1875,11 @@ class Game {
                 targetWalkSpeed = -this.touchPitch * (this.touchPitch < 0 ? 16.0 : 8.0);
             }
 
-            this.walkSpeed = THREE.MathUtils.lerp(this.walkSpeed, targetWalkSpeed, delta * 5.5);
+            this.walkSpeed = THREE.MathUtils.lerp(this.walkSpeed, targetWalkSpeed*Math.sqrt(this.agility), delta * 5.5*this.agility);
             this.speed = Math.abs(this.walkSpeed);
 
             // Ground steering (Yaw)
-            const groundTurnRate = 2.2;
+            const groundTurnRate = 2.2*this.agility;
             if (turnLeft) this.yaw += groundTurnRate * delta;
             else if (turnRight) this.yaw -= groundTurnRate * delta;
             else if (this.touchTurn) this.yaw -= this.touchTurn * groundTurnRate * delta;
@@ -1983,8 +1921,8 @@ class Game {
             } else {
                 // YUMUŞAK zemin takibi: 5 nokta ortalaması (sivri sırtlar törpülenir),
                 // yavaş Y-kilit + yavaş eğim filtresi (kasılarak gitmeyi önler)
-                const groundSmooth = this.sampleSmoothGround(posX, posZ);
-                this.dragon.group.position.y = THREE.MathUtils.lerp(this.dragon.group.position.y, groundSmooth + 2.1, delta * 7.0);
+                const groundSmooth = Math.max(this.sampleSmoothGround(posX, posZ), groundHeight - 0.15);
+                this.dragon.group.position.y = THREE.MathUtils.lerp(this.dragon.group.position.y, groundSmooth + this.clearance, delta * 7.0);
 
                 // Terrain slope pitch alignment: uzun baz + açı kıstası + yavaş filtre
                 const sampleDist = 6.0;
@@ -2036,7 +1974,7 @@ class Game {
             this.stamina = Math.min(this.maxStamina, this.stamina + 22 * delta);
         }
 
-        const turnSpeed = 1.6;
+        const turnSpeed = 1.6*this.agility;
         if (this.mouseFlight) {
             this.targetRoll = -this.mousePos.x * 0.9;
             this.targetPitch = this.mousePos.y * 0.7;
@@ -2054,8 +1992,8 @@ class Game {
             else this.targetPitch = 0;
         }
 
-        this.roll = THREE.MathUtils.lerp(this.roll, this.targetRoll, delta * 4.5);
-        this.pitch = THREE.MathUtils.lerp(this.pitch, this.targetPitch, delta * 3.8);
+        this.roll = THREE.MathUtils.lerp(this.roll, this.targetRoll, delta * 4.5 * this.agility);
+        this.pitch = THREE.MathUtils.lerp(this.pitch, this.targetPitch, delta * 3.8 * this.agility);
 
         const yawRate = this.roll * turnSpeed;
         this.yaw += yawRate * delta;
@@ -2132,7 +2070,7 @@ class Game {
         const isDiving = this.pitch < -0.12;
         const diveIntensity = Math.max(0, -this.pitch);
         const diveAccel = diveIntensity * (this.isBoosting ? 82.0 : 48.0);
-        const maxTerminalSpeed = this.isBoosting ? 215.0 : 170.0;
+        const maxTerminalSpeed = this.maxSpeed + (this.isBoosting ? 75 : 30);
         const targetSpeed = Math.max(this.minSpeed, Math.min(baseSpeed + diveAccel, maxTerminalSpeed));
 
         let speedLerp = 1.2;
@@ -2141,7 +2079,18 @@ class Game {
         } else if (this.glideCycleState === 'flapping') {
             speedLerp = 1.8;
         }
-        this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, delta * speedLerp);
+        // Integrate thrust around the middle of the same downstroke used by the wing rig.
+        // Speed rises in steps on each downstroke and holds steady as the wings come back up.
+        const phase = this.dragon.flapPhase + delta * 6.2 * Math.sqrt(this.agility);
+        const push = Math.max(0, -Math.cos(phase)) ** 2;
+        if (this.isBoosting && push > 0.6 && !this.downstroke) window.soundSystem?.playWingFlap(0.68);
+        this.downstroke = this.isBoosting && push > 0.6;
+        if (this.isBoosting) {
+            const over = Math.max(0, this.speed - targetSpeed);
+            const thrust = Math.max(0, targetSpeed - this.speed + 5);
+            this.speed += thrust * (1 - Math.exp(-delta * push * 6.4 * this.agility));
+            this.speed -= delta * (0.85 + over * 3.4);
+        } else this.speed = THREE.MathUtils.damp(this.speed, targetSpeed, speedLerp * this.agility, delta);
 
         const euler = new THREE.Euler(this.pitch, this.yaw, this.roll, 'YXZ');
         this.dragon.group.quaternion.setFromEuler(euler);
@@ -2192,11 +2141,11 @@ class Game {
                     this.targetPitch = 0.08;
                 }
             }
-        } else if (updatedAltitude <= 2.5) {
+        } else if (updatedAltitude <= this.clearance+.25) {
             // Smoothly land on solid terrain!
             const impactSpeed = this.speed;
             this.locomotionMode = 'ground';
-            this.dragon.group.position.y = updatedGroundH + 2.1;
+            this.dragon.group.position.y = updatedGroundH + this.clearance;
             this.walkSpeed = Math.min(20.0, this.speed * 0.35);
             this.speed = this.walkSpeed;
             this.pitch = 0;
@@ -2234,10 +2183,33 @@ class Game {
 
     checkRingCollection() {
         const dragonPos = this.dragon.group.position;
+        const prevPos = this._prevDragonPos || dragonPos;
+        const segX = dragonPos.x - prevPos.x;
+        const segY = dragonPos.y - prevPos.y;
+        const segZ = dragonPos.z - prevPos.z;
+        const segLenSq = segX * segX + segY * segY + segZ * segZ;
+        const useSweep = segLenSq > 0.0001 && segLenSq < 3600;
+        const reach = 1.8 + 1.8 * this.dragon.breed.size;
         for (let i = 0; i < this.terrain.rings.length; i++) {
             const r = this.terrain.rings[i];
             if (!r.collected) {
-                if (dragonPos.distanceTo(r.mesh.position) < r.radius + 3) {
+                const rp = r.mesh.position;
+                let distSq;
+                if (useSweep) {
+                    const t = THREE.MathUtils.clamp(
+                        ((rp.x - prevPos.x) * segX + (rp.y - prevPos.y) * segY + (rp.z - prevPos.z) * segZ) / segLenSq,
+                        0,
+                        1
+                    );
+                    const cx = prevPos.x + segX * t - rp.x;
+                    const cy = prevPos.y + segY * t - rp.y;
+                    const cz = prevPos.z + segZ * t - rp.z;
+                    distSq = cx * cx + cy * cy + cz * cz;
+                } else {
+                    distSq = dragonPos.distanceToSquared(rp);
+                }
+                const hitR = (r.radius || 10.5) + reach;
+                if (distSq < hitR * hitR) {
                     this.collectRing(r, false);
                 }
             }
@@ -2272,12 +2244,33 @@ class Game {
         }, 1800);
     }
 
+    drawWind(){
+        const c=this.wind;
+        const strength=THREE.MathUtils.smoothstep(this.speed/this.maxSpeed,.58,1.05);
+        if(!strength&&!this.windVisible)return;
+        c.clearRect(0,0,1000,600);
+        this.windVisible=!!strength;
+        if(!strength || this.locomotionMode!=='flying')return;
+        c.strokeStyle='white';
+        for (let i = 0; i < 38; i++) {
+            const t = (this.weather.clock * 1.95 + i * 0.618) % 1;
+            const a = i * 2.4, r = 0.68 + t * 0.54;
+            const x = 540 * Math.cos(a), y = 330 * Math.sin(a);
+            c.globalAlpha = 0.1 * strength * Math.sin(t * Math.PI);
+            c.beginPath(); c.moveTo(500 + x * r, 300 + y * r);
+            c.lineTo(500 + x * (r + 0.105), 300 + y * (r + 0.105)); c.stroke();
+        }
+    }
+
     updateCamera(delta) {
+        this.drawWind();
         const dragonPos = this.dragon.group.position;
         const forward = this.dragon.getForwardDirection(_CAM_FWD);
 
         // Adjust camera offset smoothly between ground mode and flight mode
-        _CAM_OFF.set(0, this.locomotionMode === 'ground' ? 5.2 : 6.5, this.locomotionMode === 'ground' ? 21.0 : 24.0);
+        _CAM_OFF.set(0, this.locomotionMode === 'ground' ? 5.6 : 6.5, this.locomotionMode === 'ground' ? 22.0 : 24.0);
+        _CAM_OFF.multiplyScalar(Math.max(0.84, this.dragon.breed.size * 0.89));
+        _CAM_OFF.z = Math.max(_CAM_OFF.z, (this.dragon.breed.length + 9.5) * this.dragon.breed.size);
         this.camOffset.lerp(_CAM_OFF, delta * 3.5);
 
         _CAM_BACK.copy(forward).multiplyScalar(-this.camOffset.z);
@@ -2291,6 +2284,7 @@ class Game {
         const lookDist = (this.locomotionMode === 'ground') ? 14 : 22;
         _CAM_LOOK.copy(forward).multiplyScalar(lookDist);
         _CAM_LOOK.add(dragonPos);
+        _CAM_LOOK.y += 0.85 * this.dragon.breed.size;
         this.cameraTarget.lerp(_CAM_LOOK, delta * 7.0);
         this.camera.lookAt(this.cameraTarget);
 
@@ -2547,6 +2541,7 @@ class Game {
     }
 
     onWindowResize() {
+        this._pauseRendered = false;
         this.camera.aspect = window.innerWidth / window.innerHeight;
         this.camera.updateProjectionMatrix();
         this.renderer.setPixelRatio(this.adaptiveRatio || this.basePixelRatio || 1);
@@ -2590,9 +2585,10 @@ class Game {
 
     animate() {
         requestAnimationFrame(() => this.animate());
+        if (this.isPaused && this._pauseRendered) return;
 
         const delta = Math.min(this.clock.getDelta(), 0.1);
-        this.updateAdaptiveResolution(delta);
+        if (!this.isPaused) this.updateAdaptiveResolution(delta);
 
         if (this.isMenuStudio) {
             this.updateMenuStudio(delta);
@@ -2610,8 +2606,9 @@ class Game {
             this.updateCrosshair(delta);
         }
 
-        if(!this.isPaused) this.weather.update(delta);
+        if (!this.isPaused) this.weather.update(delta);
         this.weather.render();
+        if (this.isPaused) this._pauseRendered = true;
     }
 
     start() {

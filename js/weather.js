@@ -17,6 +17,8 @@ class Weather {
             lightTint: { value: new THREE.Color() },
             time: { value: 0 },
             daylight: { value: 1 },
+            shots:{ value:[new THREE.Vector4(),new THREE.Vector4()] },
+            shotColor:{value:[new THREE.Color(),new THREE.Color()]},
         });
         const noise = `
             float hash(vec2 p) {
@@ -83,7 +85,7 @@ class Weather {
                     world=w.xyz;uvMirror=mirrorVP*w;
                     gl_Position=projectionMatrix*viewMatrix*w;
                 }`,
-            fragmentShader: `uniform sampler2D reflection;
+            fragmentShader: `uniform sampler2D reflection; uniform vec4 shots[2]; uniform vec3 shotColor[2];
                 uniform vec3 sun,haze,lightTint;
                 uniform float daylight,time;
                 varying vec4 uvMirror;varying vec3 world;
@@ -100,6 +102,11 @@ class Weather {
                     float fresnel=.26+.73*pow(1.-clamp(dot(v,n),0.,1.),3.);
                     vec3 deep=mix(vec3(.018,.065,.12),vec3(.035,.36,.37),daylight);
                     vec3 color=mix(deep,reflected,fresnel);
+                    for(int i=0;i<2;i++){
+                        vec3 l=shots[i].xyz-world;
+                        float falloff=max(0.,1.-length(l)/68.);
+                        color+=shotColor[i]*shots[i].w*falloff*falloff*(.12+.64*pow(max(0.,dot(reflect(-v,n),normalize(l))),24.));
+                    }
                     float spec=max(0.,dot(reflect(-v,n),sun));
                     color+=lightTint*(pow(spec,95.)*.54+pow(spec,840.)*1.9);
                     float moon=max(0.,dot(reflect(-v,n),normalize(vec3(-.21,.32,-1.))));
@@ -156,6 +163,10 @@ class Weather {
         const { camera, scene, renderer } = this.game;
         const p = camera.position,
             cam = this.mirror;
+        this.game.fireballLights.forEach((l,i)=>{
+            this.uniforms.shots.value[i].set(l.position.x,l.position.y,l.position.z,l.intensity);
+            this.uniforms.shotColor.value[i].copy(l.color);
+        });
         this.water.position.set(p.x, this.sea, p.z);
         if (this.frame++ % 2 === 0 && p.y > this.sea) {
             // Reflect the camera across the water plane. Clip submerged terrain.
@@ -171,6 +182,8 @@ class Weather {
             this.water.material.uniforms.mirrorVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
             this.sky.position.copy(cam.position);
             this.water.visible = false;
+            const meadowVis = this.meadow.visible;
+            this.meadow.visible = false;
             const shadow = renderer.shadowMap.autoUpdate;
             renderer.shadowMap.autoUpdate = false;
             renderer.clippingPlanes = this.clip;
@@ -179,6 +192,7 @@ class Weather {
             renderer.setRenderTarget(null);
             renderer.clippingPlanes = [];
             renderer.shadowMap.autoUpdate = shadow;
+            this.meadow.visible = meadowVis;
             this.water.visible = true;
         }
         this.sky.position.copy(p);

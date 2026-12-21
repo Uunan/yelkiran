@@ -121,6 +121,7 @@
                 <div class="chooser"><button id="prev" aria-label="Önceki tür"><svg class="glyph" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
                 <select id="breed"></select>
                 <button id="next" aria-label="Sonraki tür"><svg class="glyph" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></div>
+                <div class="traits"><span id="breed-stats"></span><span id="shot"></span></div>
                 <div class="ability"><strong id="skill"></strong><p id="effect"></p></div>
             </section>
             <!-- Süvari Özelleştirme -->
@@ -192,7 +193,7 @@
                 </div>
 
                 <div class="cust-row">
-                    <span class="cust-label">Göz</span>
+                    <span class="cust-label">Göz &amp; iz</span>
                     <div class="palette-swatches" id="dragon-eye-palette">
                         <button type="button" class="color-swatch selected" data-color="ff6600" style="background: #ff6600;" title="Ateş Turuncusu" aria-label="Ateş Turuncusu"></button>
                         <button type="button" class="color-swatch" data-color="00e5ff" style="background: #00e5ff;" title="Büyülü Mavi" aria-label="Büyülü Mavi"></button>
@@ -200,6 +201,7 @@
                         <button type="button" class="color-swatch" data-color="c084fc" style="background: #c084fc;" title="Kozmik Parıltı" aria-label="Kozmik Parıltı"></button>
                     </div>
                 </div>
+                <p class="palette-note">Göz ve gövde parıltısını değiştirir; atış rengi türe özgüdür.</p>
             </div>
 
             </details>
@@ -267,6 +269,7 @@
     <script src="js/dragon.js"></script>
     <script src="js/multiplayer.js"></script>
     <script src="js/routes.js"></script>
+    <script src="js/firebolt.js"></script>
     <script src="js/main.js"></script>
 </body>
 </html>

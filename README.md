@@ -14,34 +14,37 @@ php -S 127.0.0.1:8173 router.php
 
 [Oyunu aç](http://127.0.0.1:8173/). Tarayıcıda WebGL etkin olmalı. Three.js r128 ve PeerJS 1.5.4 dosyaları lisanslarıyla birlikte `vendor/` dizinindedir.
 
-## Ejderhalar ve ultiler
+## Ejderhalar, atışlar ve ultiler
 
-Seçim ekranında oklarla türler arasında geçiş yapın. Her türün başı, kanatları, kuyruğu ve renkleri ortak bir iskelet üzerinde üretilir. Ulti ilk kalkıştan önce hazırdır ve kullandıktan 22 saniye sonra yenilenir. Telefonda ekrandaki ulti adına dokunun.
+Seçim ekranında oklarla 10 tür arasında geçiş yapın. Her türün boyutu (`0,64×` – `1,52×`), azami hızı, çevikliği, boyun/baş oranı, normal element atışı ve kendine özgü ulti animasyonu farklıdır. Normal atışlar ejderhanın uçuş hızını devralır, sağa ve sola kıvrılarak ilerler ve araziyle su yüzeyini kendi renginde aydınlatır. Renk paletindeki **Göz & iz** seçimi gözleri ve gövdedeki parlayan izleri renklendirir; atış rengi ve silueti seçilen türe bağlıdır.
 
-| Tür | Ulti | Etki |
-| --- | --- | --- |
-| Köz | Alev yelpazesi | Öne doğru 7 ateş topu |
-| Kırağı | Buz fanusu | 6 saniye hasar koruması |
-| Yıldırım | Şimşek adımı | 160 m ileri sıçrama |
-| Filiz | Can çiçeği | 8 saniyede en fazla 64 can |
-| Bora | Kasırga | 5 saniye kesintisiz turbo |
-| Obsidyen | Taş yağmuru | Öndeki alana 5 göktaşı |
-| Şafak | Işık çekimi | 8 saniye boyunca 85 m içindeki halkaları toplama |
-| Girdap | Gelgit | 4 saniye boyunca 65 m içindeki rakip atışlarını söndürme ve her atıştan 25 enerji |
-| Diken | Diken çemberi | Her yöne toplam 12 ateş topu |
-| Ayaz | Ay sıçrayışı | Kalkış ve 80 m ek yükseliş |
+Ulti ilk kalkıştan önce hazırdır ve kullandıktan 22 saniye sonra yenilenir. Telefonda ekrandaki ulti adına dokunun.
 
-## Uçuşlar
+| Tür | Boyut / Yapı | Normal Atış | Ulti | Etki |
+| --- | --- | --- | --- | --- |
+| Köz | 1,00× · Orta | Kor kuyruğu | Alev yelpazesi | Ağızda ısınan kor ve öne doğru 7 alev atışı |
+| Kırağı | 1,24× · İri | Buz mızrağı | Buz fanusu | Örülüp süre sonunda çatlayan buz kabuğuyla 6 saniye hasar koruması |
+| Yıldırım | 0,64× · Minik | Çatal şimşek | Şimşek adımı | Çatallı şimşek ve ardıl görüntülerle 160 m ileri sıçrama |
+| Filiz | 0,82× · Küçük | Yaprak oku | Can çiçeği | Kanat köklerinden sarılan sarmaşıklar ve açılan yapraklarla 8 saniyede 64 can |
+| Bora | 0,73× · Hafif | Rüzgâr burgusu | Kasırga | Kanat vuruşlarıyla uzayan hava tüneli ve 5 saniye kesintisiz turbo |
+| Obsidyen | 1,52× · Dev | Lav çekirdeği | Taş yağmuru | Öndeki 5 noktaya göktaşı yağmuru, çatlayan kaya ve kül |
+| Şafak | 1,16× · Heybetli | Güneş çarkı | Işık çekimi | 8 saniye boyunca 85 m içindeki halkaları altın ışık yollarıyla toplama |
+| Girdap | 1,10× · Uzun | Çift akıntı | Gelgit | 4 saniye boyunca 65 m içindeki rakip atışlarını su sarmallarıyla söndürüp +25 enerji alma |
+| Diken | 0,91× · Çevik | Dikenli ok | Diken çemberi | Sırttan açılıp 12 yöne saçılan dikenli atışlar |
+| Ayaz | 1,33× · Büyük | Ay hilali | Ay sıçrayışı | Aşağıda kalan hilal ve dağılan yıldız iziyle kalkış + 80 m yükseliş |
+
+## Uçuşlar ve fizik
 
 - **Serbest uçuş** sırasında süre sınırı yoktur.
 - **Zamana karşı** modunda kalkıştan itibaren havada 1 km yol alın.
 - **Halka avı** için 5 halkadan geçin. Ateşle vurulan veya ultiyle çekilen halkalar puan verir, görev sayacını artırmaz.
+- **Kanat vuruşlu turbo**: Turbo basılıyken her kanat indirişinde hız basamaklı olarak artar, kanat yukarı gelirken kazanılan hız korunur.
 
 Kişisel süreler ve görünüm tarayıcıda saklanır. Halka 5, ağaç 3, rakip düşürme 20 puandır.
 
 | Tuş | İşlev |
 | --- | --- |
-| Boşluk | Kalkış ve turbo |
+| Boşluk / Shift | Kalkış ve turbo |
 | W / S | Tırmanış ve dalış, yerde ileri ve geri |
 | A / D | Dönüş |
 | E veya sol tık | Ateş |
@@ -51,9 +54,9 @@ Kişisel süreler ve görünüm tarayıcıda saklanır. Halka 5, ağaç 3, rakip
 
 Telefonda sol çubukla yön verin. Kalkış için Gaz düğmesine dokunun.
 
-## Gökyüzü
+## Gökyüzü ve çizim
 
-Gün döngüsü yaklaşık 5 dakika 20 saniye sürer. Gün doğumu, öğle, gün batımı ve gece seçenekleri ışığı sabitler. Su, arazinin ve gökyüzünün yansımasını ikinci bir kamerayla iki karede bir günceller.
+Gün döngüsü yaklaşık 5 dakika 20 saniye sürer. Gün doğumu, öğle, gün batımı ve gece seçenekleri ışığı sabitler. Su, arazinin ve gökyüzünün yansımasını ikinci bir kamerayla iki karede bir günceller. Yakındaki ağaçlar tam detaylı ve gölgeli, uzaktaki ağaçlar düşük üçgenli toplu (instanced LOD) geometriyle çizilir; duraklatma ekranında gereksiz 3B çizim durdurulur.
 
 ![Obsidyen ve süvarisi gün batımında](docs/gun-batimi.png)
 

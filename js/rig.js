@@ -72,6 +72,36 @@ const Rig = {
             geo.computeVertexNormals();
         };
     },
+    // Merge rigid parts only within one bone. Leave animated cloth buffers intact.
+    batch(root) {
+        const groups=new Map();
+        for(const obj of root.children){
+            if(obj.isGroup) Rig.batch(obj);
+            if(!obj.isMesh || obj.geometry.attributes.position.usage===THREE.DynamicDrawUsage)continue;
+            if(!groups.has(obj.material))groups.set(obj.material,[]);
+            groups.get(obj.material).push(obj);
+        }
+        for(const [mat,parts] of groups){
+            if(parts.length<2)continue;
+            const xyz=[],normals=[],indices=[];
+            for(const part of parts){
+                part.updateMatrix();
+                const geo=part.geometry;
+                geo.applyMatrix4(part.matrix);
+                const start=xyz.length/3;
+                xyz.push(...geo.attributes.position.array);
+                normals.push(...geo.attributes.normal.array);
+                for(const i of geo.index.array)indices.push(start+i);
+                root.remove(part);
+                geo.dispose();
+            }
+            const g=new THREE.BufferGeometry();
+            g.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
+            g.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+            g.setIndex(indices);
+            Rig.mesh(root,g,mat);
+        }
+    },
     dispose(root) {
         const mats = new Set();
         root.traverse((o) => {

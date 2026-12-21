@@ -106,6 +106,19 @@ class TerrainManager {
         });
 
         this.forest = new Forest();
+        this.treeOrigin = new THREE.Vector2(Infinity, Infinity);
+        this.batches = this.forest.shapes.map((nearGeo, i) => {
+            const farGeo = this.forest.farShapes[i];
+            return [false, true].map((near) => {
+                const batch = new THREE.InstancedMesh(near ? nearGeo : farGeo, this.forest.material, near ? 512 : 4606);
+                batch.count = 0;
+                batch.castShadow = near;
+                batch.receiveShadow = true;
+                batch.frustumCulled = false;
+                scene.add(batch);
+                return batch;
+            });
+        });
         this.crystalGeo = new THREE.OctahedronGeometry(2);
         this.crystalMat = new THREE.MeshBasicMaterial({ color: 0xfef6af });
         // Ring geometry & material for collectible flight rings
@@ -261,11 +274,13 @@ class TerrainManager {
             const biome = this.getBiomeAt(x, z, y).id;
             const kind = y > 138 ? 1 : biome === 'autumn' ? 3 : biome === 'valley' ? 2 : 0;
             const height = (kind === 0 ? 55 : kind === 1 ? 27 : 35) * (0.54 + random() * 0.78);
-            const tree = this.forest.plant(kind, height, Math.floor(random() * 3));
+            const variant = Math.floor(random() * 3);
+            const tree = this.forest.plant(kind, height, variant);
             tree.position.set(x, y - 1, z);
             tree.rotation.y = random() * 6.283;
             tree.userData = {
                 isTree: true,
+                variety: kind * 3 + variant,
                 height,
                 trunkRadius: height * 0.057,
                 canopyRadius: height * (kind < 2 ? 0.19 : 0.36),
@@ -273,7 +288,7 @@ class TerrainManager {
                 destroyed: false,
                 chunkData,
             };
-            this.scene.add(tree);
+            tree.updateMatrix();
             chunkData.decorations.push(tree);
             chunkData.trees.push(tree);
         }
@@ -311,6 +326,7 @@ class TerrainManager {
         }
 
         this.chunks.set(key, chunkData);
+        this.treeDirty=true;
     }
 
     removeChunk(key) {
@@ -334,8 +350,34 @@ class TerrainManager {
         });
 
         this.chunks.delete(key);
+        this.treeDirty = true;
     }
 
+    refreshForest(x, z) {
+        if (!this.treeDirty && Math.hypot(x - this.treeOrigin.x, z - this.treeOrigin.y) < 55) return;
+        this.treeDirty = false;
+        this.treeOrigin.set(x, z);
+        for (const layers of this.batches) for (const b of layers) b.count = 0;
+        for (const chunk of this.chunks.values())
+            for (const tree of chunk.trees) {
+                if (tree.userData.destroyed) continue;
+                const d = Math.hypot(tree.position.x - x, tree.position.z - z);
+                if (d > 1280) continue;
+                const layers = this.batches[tree.userData.variety];
+                const batch = layers[d < 185 ? 1 : 0];
+                if (batch.count < batch.instanceMatrix.count) {
+                    batch.setMatrixAt(batch.count++, tree.matrix);
+                }
+            }
+        for (const layers of this.batches)
+            for (const b of layers) {
+                b.visible = b.count > 0;
+                if (b.visible) {
+                    b.instanceMatrix.updateRange.count = b.count * 16;
+                    b.instanceMatrix.needsUpdate = true;
+                }
+            }
+    }
     update(playerX, playerZ, delta) {
         const curCX = Math.round(playerX / this.chunkSize);
         const curCZ = Math.round(playerZ / this.chunkSize);
@@ -382,6 +424,7 @@ class TerrainManager {
             }
         }
 
+        this.refreshForest(playerX,playerZ);
         // Animate floating rings
         const time = Date.now() * 0.003;
         for (let i = 0; i < this.rings.length; i++) {
@@ -404,6 +447,7 @@ class TerrainManager {
                 this.createChunk(curCX + dx, curCZ + dz);
             }
         }
+        this.refreshForest(playerX,playerZ);
         this.pendingChunks.length = 0;
         this.pendingKeys.clear();
     }
@@ -479,6 +523,8 @@ class TerrainManager {
     destroyTree(tree, hitPos, colorHex) {
         if (!tree || tree.userData.destroyed) return;
         tree.userData.destroyed = true;
+        this.treeDirty=true;
+        this.scene.add(tree);
 
         // Spawn charred jagged tree stump in its place
         const stump = this.createTreeStump(tree.position, tree.userData.trunkRadius);
