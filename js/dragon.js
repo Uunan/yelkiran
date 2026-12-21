@@ -43,22 +43,22 @@ const BREEDS = [
     length,
 }));
 
-// Relative body length, level boost speed (m/s), handling, neck length, head profile.
+// Relative body length, level boost speed (m/s), handling, neck length, head profile, attack name, flame tint, flight path style.
 const FORMS=[
-    ['Orta',1,140,1,1,1,'Kor kuyruğu',0xff641e],
-    ['İri',1.24,126,.86,1.14,.96,'Buz mızrağı',0x65ddff],
-    ['Minik',.64,185,1.47,.8,.81,'Çatal şimşek',0x9f78ff],
-    ['Küçük',.82,160,1.22,1.32,.86,'Yaprak oku',0x8ad938],
-    ['Hafif',.73,174,1.36,.89,1.13,'Rüzgâr burgusu',0x43efff],
-    ['Dev',1.52,109,.69,.68,1.23,'Lav çekirdeği',0xff3c0b],
-    ['Heybetli',1.16,132,.93,1.18,1.05,'Güneş çarkı',0xffb617],
-    ['Uzun',1.10,135,.96,1.49,.76,'Çift akıntı',0x238aff],
-    ['Çevik',.91,151,1.12,.74,1.17,'Dikenli ok',0xff3586],
-    ['Büyük',1.33,118,.78,1.22,.91,'Ay hilali',0xc0acff]
+    ['Orta',1,140,1,1,1,'Kor kuyruğu',0xff641e,'kıvrımlı alev'],
+    ['İri',1.24,126,.86,1.14,.96,'Buz mızrağı',0x65ddff,'düz buz hattı'],
+    ['Minik',.64,185,1.47,.8,.81,'Çatal şimşek',0x9f78ff,'zikzak şimşek'],
+    ['Küçük',.82,160,1.22,1.32,.86,'Yaprak oku',0x8ad938,'sekiz çizen ok'],
+    ['Hafif',.73,174,1.36,.89,1.13,'Rüzgâr burgusu',0x43efff,'dolanan burgu'],
+    ['Dev',1.52,109,.69,.68,1.23,'Lav çekirdeği',0xff3c0b,'ağır havan yayı'],
+    ['Heybetli',1.16,132,.93,1.18,1.05,'Güneş çarkı',0xffb617,'güneş lazeri'],
+    ['Uzun',1.10,135,.96,1.49,.76,'Çift akıntı',0x238aff,'dalgalı sarmal'],
+    ['Çevik',.91,151,1.12,.74,1.17,'Dikenli ok',0xff3586,'ivmeli kamçı'],
+    ['Büyük',1.33,118,.78,1.22,.91,'Ay hilali',0xc0acff,'hilal yayı']
 ];
 BREEDS.forEach((b,i)=>{
-    const [frame,size,topSpeed,agility,neck,head,shot,flame]=FORMS[i];
-    Object.assign(b,{frame,size,topSpeed,agility,neck,head,shot,flame});
+    const [frame,size,topSpeed,agility,neck,head,shot,flame,motion]=FORMS[i];
+    Object.assign(b,{frame,size,topSpeed,agility,neck,head,shot,flame,motion});
 });
 
 class Dragon {

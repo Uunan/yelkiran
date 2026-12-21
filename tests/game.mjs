@@ -177,11 +177,12 @@ try {
     assert.equal(results.uniqueCount, 10);
     assert(results.rows.every(([, ok, effect, visualOk]) => ok && effect && visualOk));
 
-    // 5. Normal shots (all 10 breeds, S-curve, water/ground lights, low-FPS 100ms hit accuracy)
+    // 5. Normal shots (10 distinct flight trajectories incl. corkscrew & solar laser, water/ground lights, low-FPS hit)
     const combatStats = await page.evaluate(() => {
         const g = game;
         for (const f of g.fireballs) f.active = f.group.visible = false;
-        const curved = [];
+        const shots = [];
+        const signatures = new Set();
         for (let id = 0; id < 10; id++) {
             g.shootFireball(
                 new THREE.Vector3(0, 120, 0),
@@ -192,32 +193,90 @@ try {
                 0x123456, // Legacy colorHex must be ignored in favor of BREEDS[id].flame
                 false,
                 id,
+                1,
             );
             const shot = g.fireballs.find((f) => f.active && f.type === id && f.life === 0);
-            const mid = shot.at(45, new THREE.Vector3());
-            curved.push(
-                shot.color === BREEDS[id].flame &&
-                    !shot.ulti &&
-                    shot.shapeKey === 'n' + id &&
-                    (shot.hand === 1 || shot.hand === -1) &&
-                    Math.abs(mid.x) > 0.5,
-            );
+            const p35 = shot.at(35, new THREE.Vector3());
+            const p95 = shot.at(95, new THREE.Vector3());
+            const sig = [shot.speed, p35.x, p35.y, p35.z, p95.x, p95.y, p95.z].map((v) => v.toFixed(2)).join('|');
+            signatures.add(sig);
+            shots.push(shot);
         }
+
+        // Verify Şafak (6) is a ruler-straight hyper-speed laser beam
+        const laser = shots[6];
+        const lMid = laser.at(120, new THREE.Vector3());
+        const laserOk =
+            laser.speed >= 980 &&
+            laser.beam.visible &&
+            Math.abs(lMid.x) < 0.001 &&
+            Math.abs(lMid.y - 120) < 0.001;
+
+        // Verify Bora (4) coils round and round (multiple X and Y sign changes over 140 m)
+        const corkscrew = shots[4];
+        let xFlips = 0,
+            yFlips = 0,
+            prevX = 0,
+            prevY = 0;
+        for (let d = 10; d <= 150; d += 10) {
+            const pt = corkscrew.at(d, new THREE.Vector3());
+            const dy = pt.y - 120;
+            if (prevX * pt.x < 0) xFlips++;
+            if (prevY * dy < 0) yFlips++;
+            if (Math.abs(pt.x) > 0.5) prevX = pt.x;
+            if (Math.abs(dy) > 0.5) prevY = dy;
+        }
+        const coilOk = xFlips >= 3 && yFlips >= 3;
+
+        // Verify Obsidyen (5) mortar climbs first then drops heavily
+        const mortar = shots[5];
+        const mEarly = mortar.at(40, new THREE.Vector3());
+        const mFar = mortar.at(320, new THREE.Vector3());
+        const mortarOk = mEarly.y > 121 && mFar.y < 110;
+
+        // Verify Diken (8) accelerates after initial whip-out
+        const dart = shots[8];
+        const dEarlyStep = Math.abs(dart.at(40, new THREE.Vector3()).z - dart.at(0, new THREE.Vector3()).z);
+        const dLateStep = Math.abs(dart.at(160, new THREE.Vector3()).z - dart.at(120, new THREE.Vector3()).z);
+        const accelOk = dLateStep > dEarlyStep * 1.8;
+
+        const allTinted = shots.every(
+            (s, id) => s.color === BREEDS[id].flame && !s.ulti && s.shapeKey === 'n' + id,
+        );
+
         g.updateFireballsAndCombat(0.02);
         g.weather.render();
         const lit = g.fireballLights[0].intensity > 0 && g.weather.uniforms.shots.value[0].w > 0;
 
-        // Low-FPS (100 ms single step at >500 m/s = >50 m travel) must still hit a ring on the line of fire
+        // Low-FPS (100 ms single step at >500 m/s) must still hit a ring on the line of fire
         for (const f of g.fireballs) f.active = f.group.visible = false;
         const targetRing = { mesh: new THREE.Group(), crystal: true, radius: 10.5, collected: false };
         targetRing.mesh.position.set(0, 210, -32);
         g.terrain.rings.push(targetRing);
-        g.shootFireball(new THREE.Vector3(0, 210, 0), new THREE.Vector3(0, 0, -1), 90, g.multiplayer.localId, 'Deneme', 0, false, 2, 1, true);
+        g.shootFireball(new THREE.Vector3(0, 210, 0), new THREE.Vector3(0, 0, -1), 90, g.multiplayer.localId, 'Deneme', 0, false, 6, 1, false);
         g.updateFireballsAndCombat(0.1);
         g.terrain.rings.pop();
-        return { allCurvedAndTinted: curved.every(Boolean), lit, lowFpsHit: targetRing.collected };
+        return {
+            uniquePaths: signatures.size,
+            allTinted,
+            laserOk,
+            coilOk,
+            mortarOk,
+            accelOk,
+            lit,
+            lowFpsHit: targetRing.collected,
+        };
     });
-    assert(combatStats.allCurvedAndTinted && combatStats.lit && combatStats.lowFpsHit);
+    assert.equal(combatStats.uniquePaths, 10, 'All 10 breeds must have distinct projectile flight trajectories');
+    assert(
+        combatStats.allTinted &&
+            combatStats.laserOk &&
+            combatStats.coilOk &&
+            combatStats.mortarOk &&
+            combatStats.accelOk &&
+            combatStats.lit &&
+            combatStats.lowFpsHit,
+    );
 
     // 6. Wingbeat-stepped turbo thrust, upstroke speed retention, turn radius & swept ring passage
     const flightStats = await page.evaluate(() => {

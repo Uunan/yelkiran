@@ -1666,7 +1666,7 @@ class Game {
             document.getElementById('skill').textContent=b.ultimate;
             document.getElementById('effect').textContent=b.description;
             document.getElementById('breed-stats').textContent=b.frame+' · '+b.size.toFixed(2).replace('.',',')+'× · '+Math.round(b.topSpeed*3.6)+' km/sa';
-            document.getElementById('shot').textContent=b.shot+'  ·  Çeviklik %'+Math.round(b.agility*100);
+            document.getElementById('shot').textContent=b.shot+' ('+b.motion+') · Çeviklik %'+Math.round(b.agility*100);
             this.ultimate.paint();
         };
         for(const b of BREEDS) select.add(new Option(b.name,String(b.id)));

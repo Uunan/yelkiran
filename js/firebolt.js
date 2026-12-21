@@ -1,13 +1,37 @@
 // The head, wake and collision samples all follow one distance-based path.
-// Each bolt uses a single batch of camera-facing flame fragments plus a soft glow.
+// Each breed has its own flight kinematics (coiling corkscrew, piercing solar laser, zig-zag lightning, mortar arc, etc.).
 const _FB_Z = typeof THREE !== 'undefined' ? new THREE.Vector3(0, 0, 1) : null;
+const _FB_DIR = typeof THREE !== 'undefined' ? new THREE.Vector3() : null;
 const _FB_TAN = typeof THREE !== 'undefined' ? new THREE.Vector3() : null;
 const _FB_AHEAD = typeof THREE !== 'undefined' ? new THREE.Vector3() : null;
+
+// Triangle wave in [-1, 1] for sharp cornered lightning zig-zags.
+function triWave(x) {
+    const p = ((x % 4) + 4) % 4;
+    return p < 1 ? p : p < 3 ? 2 - p : p - 4;
+}
+
+let _BEAM_CORE_GEO = null;
+let _BEAM_HALO_GEO = null;
+function beamGeometries() {
+    if (!_BEAM_CORE_GEO) {
+        _BEAM_CORE_GEO = new THREE.CylinderGeometry(0.46, 0.3, 1, 8, 1, false);
+        _BEAM_CORE_GEO.translate(0, -0.5, 0);
+        _BEAM_CORE_GEO.rotateX(Math.PI / 2);
+        _BEAM_HALO_GEO = new THREE.CylinderGeometry(1.38, 0.78, 1, 10, 1, true);
+        _BEAM_HALO_GEO.translate(0, -0.5, 0);
+        _BEAM_HALO_GEO.rotateX(Math.PI / 2);
+    }
+    return { core: _BEAM_CORE_GEO, halo: _BEAM_HALO_GEO };
+}
 
 class Firebolt {
     static speed = 455;
     static sections = 52;
     static embers = 34;
+    // Per-breed base muzzle speeds (m/s): Bora/Obsidyen/Girdap visible coiling/mortar (~285-300) up to Şafak solar laser (980).
+    static breedSpeeds = [390, 620, 540, 330, 285, 295, 980, 300, 460, 370];
+
     static glowMap() {
         if (this.texture) return this.texture;
         const canvas = document.createElement('canvas');
@@ -32,6 +56,7 @@ class Firebolt {
         this.group = Rig.node(parent);
         this.group.visible = this.active = false;
         this.origin = new THREE.Vector3();
+        this.forward = new THREE.Vector3(0, 0, -1);
         this.velocity = new THREE.Vector3();
         this.side = new THREE.Vector3();
         this.lift = new THREE.Vector3();
@@ -64,6 +89,7 @@ class Firebolt {
             width: { value: 1 },
             reach: { value: 0 },
             phase: { value: 0 },
+            beamMode: { value: 0 },
         };
         const mat = new THREE.ShaderMaterial({
             uniforms: this.uniforms,
@@ -74,7 +100,7 @@ class Firebolt {
                 #include <clipping_planes_pars_vertex>
                 attribute vec2 corner;
                 attribute float fraction;
-                uniform float age,reach,phase,width;
+                uniform float age,reach,phase,width,beamMode;
                 varying vec2 local;
                 varying float tail;
                 void main() {
@@ -84,10 +110,12 @@ class Firebolt {
                     float f=max(0.,fraction);
                     float rot=phase+f*8.+age*4.;
                     mat2 turn=mat2(cos(rot),sin(rot),-sin(rot),cos(rot));
-                    float radius=(3.5+sin(f*26.-age*34.)*.33)*(1.-.67*f);
+                    float taper=mix(1.-.67*f, 1.-.22*f, beamMode);
+                    float pulse=mix(sin(f*26.-age*34.)*.33, sin(f*40.-age*75.)*.08, beamMode);
+                    float radius=(3.5+pulse)*taper;
                     if (fraction<0.) {
                         float k=fract(-fraction*.618+age*2.7);
-                        mvPosition.xy+=turn*(corner*vec2(.095,.32))*(1.2-k);
+                        mvPosition.xy+=turn*(corner*vec2(.095,.32))*(1.2-k)*(1.-beamMode*.55);
                     } else {
                         mvPosition.xy+=turn*corner*radius*width*step(f,reach);
                     }
@@ -98,7 +126,7 @@ class Firebolt {
                 #include <clipping_planes_pars_fragment>
                 varying vec2 local;
                 varying float tail;
-                uniform float age,phase;
+                uniform float age,phase,beamMode;
                 uniform vec3 tint;
                 float hash(vec2 p) {
                     vec3 q=fract(p.xyx*vec3(.1031,.11369,.13787));
@@ -116,17 +144,19 @@ class Firebolt {
                     float r=length(local);
                     if(r>1.) discard;
                     if(tail<0.){
-                        gl_FragColor=vec4(mix(tint,vec3(1.,.9,.49),.42),1.-smoothstep(.1,1.,r));
+                        gl_FragColor=vec4(mix(tint,vec3(1.,.95,.65),.5),1.-smoothstep(.1,1.,r));
                         return;
                     }
                     vec2 p=local*2.9+vec2(phase+tail*9.,age*-6.+tail*3.);
                     float turbulence=.56*noise(p)+.30*noise(p*2.5+age*3.)+.14*noise(p*5.6);
-                    float edge=1.-r+(turbulence-.51)*.93;
-                    float hot=clamp(edge-.69*tail,0.,1.);
+                    float jag=mix(.93,.18,beamMode);
+                    float edge=1.-r+(turbulence-.51)*jag;
+                    float hot=clamp(edge-mix(.69,.18,beamMode)*tail,0.,1.);
                     vec3 outer=tint*tint*vec3(1.,.59,.54);
                     vec3 fire=mix(outer,tint,smoothstep(.08,.51,hot));
-                    fire=mix(fire,vec3(1.,.95,.71),smoothstep(.41,.89,hot));
-                    float alpha=smoothstep(.14+tail*.42,.84,edge)*(1.-smoothstep(.46,1.,tail));
+                    fire=mix(fire,vec3(1.,.98,.84),smoothstep(mix(.41,.22,beamMode),.88,hot));
+                    float fadeTail=1.-smoothstep(mix(.46,.82,beamMode),1.,tail);
+                    float alpha=smoothstep(.14+tail*mix(.42,.12,beamMode),.84,edge)*fadeTail;
                     gl_FragColor=vec4(fire,alpha*(1.-smoothstep(.66,.99,r)));
                 }`,
         });
@@ -134,6 +164,34 @@ class Firebolt {
         fire.frustumCulled = false;
         fire.renderOrder = 3;
         this.group.add(fire);
+
+        // Coherent 3D laser / lance beam core for laser-like breeds (6 Şafak, 1 Kırağı).
+        const bg = beamGeometries();
+        this.beam = new THREE.Group();
+        this.beamCoreMat = new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.96,
+            depthWrite: false,
+            toneMapped: false,
+        });
+        this.beamHaloMat = new THREE.MeshBasicMaterial({
+            color: 0xff9d00,
+            transparent: true,
+            opacity: 0.52,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            toneMapped: false,
+        });
+        const coreMesh = new THREE.Mesh(bg.core, this.beamCoreMat);
+        const haloMesh = new THREE.Mesh(bg.halo, this.beamHaloMat);
+        coreMesh.frustumCulled = haloMesh.frustumCulled = false;
+        coreMesh.renderOrder = 3;
+        haloMesh.renderOrder = 3;
+        this.beam.add(haloMesh, coreMesh);
+        this.beam.visible = false;
+        this.group.add(this.beam);
+
         this.glow = new THREE.Sprite(
             new THREE.SpriteMaterial({
                 map: Firebolt.glowMap(),
@@ -162,68 +220,198 @@ class Firebolt {
         this.color = color;
         this.life = 0;
         this.origin.copy(origin);
-        this.speed =
-            ulti && type === 5 ? 195 : Firebolt.speed + Math.min(230, Math.max(0, speed));
-        this.gravity = ulti && type === 5 ? 14 : 4.9;
-        this.maxLife = (ulti && type === 5 ? 950 : 1020) / this.speed;
-        _FB_TAN.copy(direction).normalize();
-        this.velocity.copy(_FB_TAN).multiplyScalar(this.speed);
-        this.shape.quaternion.setFromUnitVectors(_FB_Z, _FB_TAN);
-        this.side.set(-direction.z, 0, direction.x);
+
+        const baseSpeed = Firebolt.breedSpeeds[type] || Firebolt.speed;
+        const carry = Math.min(230, Math.max(0, speed));
+        this.speed = ulti ? (type === 5 ? 195 : Firebolt.speed + carry) : baseSpeed + carry;
+        this.gravity = ulti ? (type === 5 ? 14 : 4.9) : [4.9, 1.5, 0, 1.8, 1.2, 28.0, 0, 2.2, 2.4, 0.5][type];
+        const maxRange = ulti && type === 5 ? 950 : type === 6 && !ulti ? 1280 : 1020;
+        this.maxLife = maxRange / this.speed;
+
+        this.forward.copy(direction).normalize();
+        this.velocity.copy(this.forward).multiplyScalar(this.speed);
+        this.shape.quaternion.setFromUnitVectors(_FB_Z, this.forward);
+        this.side.set(-this.forward.z, 0, this.forward.x);
         if (this.side.lengthSq() < 0.001) this.side.set(1, 0, 0);
         this.side.normalize();
-        this.lift.crossVectors(this.side, this.velocity).normalize();
-        this.hand = ulti ? 0 : hand;
-        const baseWidth = [1, 0.42, 0.25, 0.44, 0.34, 0.78, 0.52, 0.36, 0.29, 0.24][type];
+        this.lift.crossVectors(this.side, this.forward).normalize();
+        this.hand = ulti ? 0 : hand || 1;
+
+        const isLaser = !ulti && type === 6;
+        const isLance = !ulti && type === 1;
+        this.uniforms.beamMode.value = isLaser ? 1 : isLance ? 0.7 : !ulti && [2, 4, 7].includes(type) ? 0.45 : 0;
+        this.beam.visible = isLaser || isLance;
+        if (this.beam.visible) {
+            this.beamHaloMat.color.setHex(isLaser ? 0xff9900 : color);
+            this.beamCoreMat.opacity = isLaser ? 0.97 : 0.82;
+            this.beamHaloMat.opacity = isLaser ? 0.54 : 0.38;
+        }
+
+        const baseWidth = [1, 0.38, 0.46, 0.52, 0.58, 0.9, 0.34, 0.56, 0.42, 0.44][type];
         this.uniforms.width.value = baseWidth * (ulti ? (type === 5 ? 1.85 : 1.32) : 1);
-        this.uniforms.phase.value = this.hand * 2.39 + direction.x + (ulti ? 1.17 : 0);
+        this.uniforms.phase.value = this.hand * 2.39 + this.forward.x + (ulti ? 1.17 : 0);
         this.uniforms.tint.value.setHex(color);
         this.glow.material.color.setHex(color);
         this.group.position.copy(origin);
         this.draw();
     }
 
-    at(distance, out) {
-        const t = distance / this.speed;
-        // Normal shots bank out and cross the aim line; ultimate volleys fly true.
-        const bend = this.hand ? (1 - Math.exp(-distance / 24)) * Math.sin(distance * 0.021) : 0;
+    // Maps raw distance parameter (life * speed) to actual forward travel so accelerating shots (8 Diken) surge mid-flight.
+    forwardDist(rawD) {
+        if (!this.ulti && this.type === 8) {
+            // Starts poised (~0.42x speed) during whip-out, then accelerates sharply past 1.3x speed.
+            const early = Math.min(rawD, 95);
+            const late = Math.max(0, rawD - 95);
+            return early * (0.42 + 0.0038 * early) + late * 1.18;
+        }
+        return rawD;
+    }
+
+    at(rawDistance, out) {
+        const clampedRaw = Math.max(0, rawDistance);
+        if (this.ulti) {
+            const t = clampedRaw / this.speed;
+            out.copy(this.origin).addScaledVector(this.forward, clampedRaw);
+            out.y -= this.gravity * t * t;
+            return out;
+        }
+
+        const d = this.forwardDist(clampedRaw);
+        const t = clampedRaw / this.speed;
+        const h = this.hand;
+        // Smooth muzzle departure envelope so every shot exits the dragon's jaws cleanly.
+        const env = 1 - Math.exp(-d / 16);
+        let lat = 0,
+            vert = 0;
+
+        switch (this.type) {
+            case 0: {
+                // Köz: Sıcak S-kıvrımlı savrulan alev kırbacı
+                const bend = env * Math.sin(d * 0.024);
+                lat = h * 7.0 * bend;
+                vert = 2.6 * bend * bend;
+                break;
+            }
+            case 1: {
+                // Kırağı: Gergin, çok yüksek hızlı ve kristal titreşimli düz buz ışını
+                lat = h * 0.45 * env * Math.sin(d * 0.14);
+                vert = 0.3 * env * Math.cos(d * 0.14);
+                break;
+            }
+            case 2: {
+                // Yıldırım: Keskin köşeli zikzaklar çizerek sıçrayan elektrik arkı
+                const zEnv = (1 - Math.exp(-d / 8)) * (0.6 + 0.4 * Math.cos(d * 0.008));
+                lat = h * 5.2 * zEnv * triWave(d * 0.088);
+                vert = 3.4 * zEnv * triWave(d * 0.061 + 0.7);
+                break;
+            }
+            case 3: {
+                // Filiz: Rüzgârda süzülen yaprak gibi havada ∞ (sekiz) deseni çizen ok
+                lat = h * 6.0 * env * Math.sin(d * 0.038);
+                vert = 3.4 * env * Math.sin(d * 0.076);
+                break;
+            }
+            case 4: {
+                // Bora: Dolana dolana 360° tam tirbuşon burgusuyla dönen rüzgâr hortumu
+                const r = 6.1 * (1 - Math.exp(-d / 12));
+                const angle = h * d * 0.145;
+                lat = r * Math.cos(angle) - r * (1 - env);
+                vert = r * Math.sin(angle);
+                break;
+            }
+            case 5: {
+                // Obsidyen: Ağızdan yukarı dikilip ağır yerçekimiyle düşen havan/mancınık lav güllesi
+                lat = h * 0.4 * env * Math.sin(d * 0.015);
+                vert = 0.12 * d * Math.exp(-d / 110);
+                break;
+            }
+            case 6: {
+                // Şafak: Lazer gibi dümdüz, yerçekimsiz, sapmasız güneş ışını
+                lat = 0;
+                vert = 0;
+                break;
+            }
+            case 7: {
+                // Girdap: Okyanus dalgası gibi yükselip alçalarak eliptik dolanan çift akıntı
+                const swell = 1 - Math.exp(-d / 14);
+                const phase = h * d * 0.098;
+                lat = 4.8 * swell * Math.sin(phase);
+                vert = 5.2 * swell * Math.sin(d * 0.049);
+                break;
+            }
+            case 8: {
+                // Diken: Yana kamçı gibi açılıp ivmelenerek nişan merkezine kilitlenen güdümlü diken
+                const whip = (d / 20) * Math.exp(-d / 34);
+                lat = h * 9.5 * whip;
+                vert = 3.0 * whip * Math.sin(d * 0.08);
+                break;
+            }
+            case 9: {
+                // Ayaz: Geniş bir hilal/bumerang yayı çizip hedef hattına dönen ay hilali
+                const arc = Math.sin(Math.min(1, d / 235) * Math.PI);
+                lat = h * 10.2 * arc;
+                vert = 2.5 * arc;
+                break;
+            }
+        }
+
         out.copy(this.origin)
-            .addScaledVector(this.velocity, t)
-            .addScaledVector(this.side, this.hand * 5.8 * bend)
-            .addScaledVector(this.lift, 2.45 * bend * bend);
+            .addScaledVector(this.forward, d)
+            .addScaledVector(this.side, lat)
+            .addScaledVector(this.lift, vert);
         out.y -= this.gravity * t * t;
         return out;
     }
 
     draw() {
-        const d = this.life * this.speed,
-            reach = Math.min(1, d / 50);
-        // Align 3D element head with instantaneous curved path tangent.
-        this.at(d + 1.2, _FB_AHEAD);
-        this.at(Math.max(0, d - 1.2), _FB_TAN);
+        const rawD = this.life * this.speed;
+        const wakeLen = this.ulti
+            ? 55
+            : [54, 72, 96, 68, 96, 62, 240, 92, 62, 82][this.type];
+        const reach = Math.min(1, rawD / wakeLen);
+
+        // Align 3D element head with instantaneous curved/coiling path tangent.
+        this.at(rawD + 1.1, _FB_AHEAD);
+        this.at(Math.max(0, rawD - 1.1), _FB_TAN);
         _FB_AHEAD.sub(_FB_TAN);
         if (_FB_AHEAD.lengthSq() > 0.0001) _FB_AHEAD.normalize();
-        else _FB_AHEAD.copy(this.velocity).normalize();
+        else _FB_AHEAD.copy(this.forward);
         this.shape.quaternion.setFromUnitVectors(_FB_Z, _FB_AHEAD);
-        this.shape.rotateZ(this.life * [9, 3, 13, 5, 9, 5, 4, 7, 9, 2.4][this.type]);
-        const headScale = this.ulti ? (this.type === 5 ? 2.1 : 1.36) : 1;
-        this.shape.scale.setScalar(Math.min(1, 0.25 + d / 16) * headScale);
+        this.shape.rotateZ(this.life * [9, 3, 15, 5, 16, 4, 8, 11, 10, 2.4][this.type]);
+        const headScale = this.ulti ? (this.type === 5 ? 2.1 : 1.36) : this.type === 5 ? 1.24 : 1;
+        this.shape.scale.setScalar(Math.min(1, 0.25 + rawD / 14) * headScale);
+
+        if (this.beam.visible) {
+            const beamLen = Math.max(0.5, Math.min(rawD, this.type === 6 ? 240 : 78));
+            this.beam.quaternion.setFromUnitVectors(_FB_Z, _FB_AHEAD);
+            const pulse = 1 + 0.14 * Math.sin(this.life * 68);
+            const thick = (this.type === 6 ? 1.22 : 0.58) * pulse;
+            this.beam.scale.set(thick, thick, beamLen);
+        }
+
         this.uniforms.age.value = this.life;
         this.uniforms.reach.value = reach;
         const flicker = 0.93 + 0.07 * Math.sin(41 * this.life);
-        const glowSize = this.ulti ? (this.type === 5 ? 19 : 15) : 11.5;
+        const glowSize = this.ulti ? (this.type === 5 ? 19 : 15) : this.type === 6 ? 13.5 : 11.5;
         this.glow.scale.setScalar(glowSize * flicker);
-        this.glow.material.opacity = (this.ulti ? 0.5 : 0.4) * flicker;
+        this.glow.material.opacity = (this.ulti ? 0.5 : this.type === 6 ? 0.54 : 0.4) * flicker;
+
+        // Keep coiling/laser/zigzag wakes crisp around their true 3D trajectory; let fiery/magma wakes billow.
+        const tightWake = !this.ulti && [1, 2, 4, 6, 7, 9].includes(this.type);
+        const wakeSpread = this.type === 6 && !this.ulti ? 0.04 : tightWake ? 0.22 : 0.84;
+        const sparkSpread = this.type === 6 && !this.ulti ? 0.9 : tightWake ? 2.4 : 5.2;
+        const smokeRise = !this.ulti && [1, 2, 4, 6, 9].includes(this.type) ? 0 : this.type === 5 ? 0.0012 : 0.00078;
+
         for (let i = 0; i < Firebolt.sections + Firebolt.embers; i++) {
             const spark = i >= Firebolt.sections;
             const f = spark ? ((i - Firebolt.sections + 1) * 0.618 + this.life * 2.7) % 1 : 1 - i / (Firebolt.sections - 1);
-            const back = Math.min(d, f * (spark ? 65 : 50));
-            const offset = this.at(d - back, this.sample).sub(this.group.position);
+            const back = Math.min(rawD, f * (spark ? wakeLen * 1.15 : wakeLen));
+            const offset = this.at(rawD - back, this.sample).sub(this.group.position);
             const swirl = back * 0.48 - this.life * 24;
-            const spread = spark ? 5.2 * f : 0.84 * f;
+            const spread = (spark ? sparkSpread : wakeSpread) * f;
             const angle = spark ? i * 2.4 + f : swirl;
             offset.addScaledVector(this.side, spread * Math.sin(angle)).addScaledVector(this.lift, spread * Math.cos(angle));
-            offset.y += back * back * 0.00078;
+            offset.y += back * back * smokeRise;
             for (let k = i * 4; k < i * 4 + 4; k++) this.centers.setXYZ(k, offset.x, offset.y, offset.z);
         }
         this.centers.needsUpdate = true;
@@ -250,13 +438,11 @@ function elementShape(id) {
     const paths = (n, fn) => Array.from({ length: n }, (_, i) => new THREE.Vector3(...fn(i / (n - 1))));
 
     if (id === 1) {
-        // Central crystalline ice spearhead so Buz mızrağı has a sharp tip from side & rear.
         const spear = add(new THREE.ConeGeometry(0.68, 6.2, 6), white);
         spear.rotation.x = PI / 2;
         spear.position.z = 1.4;
     }
     if (id === 3) {
-        // Emerald arrow shaft & tip for Yaprak oku.
         const tip = add(new THREE.ConeGeometry(0.55, 4.8, 5), bright);
         tip.rotation.x = PI / 2;
         tip.position.z = 1.6;
@@ -267,13 +453,13 @@ function elementShape(id) {
         add(new THREE.DodecahedronGeometry(1.91), new THREE.MeshBasicMaterial({ color, wireframe: true }));
     }
     if (id === 6) {
-        add(new THREE.TorusGeometry(2, 0.16, 6, 32), white);
-        const crossRing = add(new THREE.TorusGeometry(1.45, 0.12, 6, 24), bright);
+        add(new THREE.TorusGeometry(1.95, 0.16, 6, 32), white);
+        const crossRing = add(new THREE.TorusGeometry(1.35, 0.12, 6, 24), bright);
         crossRing.rotation.y = PI / 2;
-        add(new THREE.OctahedronGeometry(0.85), white);
+        const focus = add(new THREE.OctahedronGeometry(0.92), white);
+        focus.scale.set(0.85, 0.85, 2.6);
     }
     if (id === 8) {
-        // Forward barbed point for Dikenli ok.
         const point = add(new THREE.ConeGeometry(0.58, 4.6, 5), white);
         point.rotation.x = PI / 2;
         point.position.z = 1.7;
@@ -304,7 +490,6 @@ function elementShape(id) {
                 i === 0 ? white : bright,
             );
         } else if (id === 2) {
-            // Crisp kinked forked lightning prongs.
             const jag = [0, 0.9, -0.7, 1.15, -0.95, 0.8, -0.4, 0];
             const pts = jag.map((k, idx) => {
                 const t = idx / (jag.length - 1);
@@ -342,16 +527,14 @@ function ultiShape(id) {
     };
 
     if (id === 5) {
-        // Massive fractured volcanic meteor boulder with exposed glowing magma seams.
         add(new THREE.IcosahedronGeometry(2.05, 1), bright);
         for (let i = 0; i < 6; i++) {
             const chunk = add(new THREE.DodecahedronGeometry(1.35, 0), dark);
             const a = (i * Math.PI) / 3;
-            chunk.position.set(Math.cos(a) * 0.95, Math.sin(a) * 0.95, (i % 2 ? 0.55 : -0.55));
+            chunk.position.set(Math.cos(a) * 0.95, Math.sin(a) * 0.95, i % 2 ? 0.55 : -0.55);
             chunk.rotation.set(i, a, i * 0.7);
         }
     } else if (id === 8) {
-        // Heavy barbed thorn lance for Diken çemberi.
         const spear = add(new THREE.ConeGeometry(0.95, 7.2, 6), white);
         spear.rotation.x = Math.PI / 2;
         spear.position.z = 1.6;
@@ -362,7 +545,6 @@ function ultiShape(id) {
             barb.rotation.set(Math.sin(a) * 0.9, -Math.cos(a) * 0.9, a);
         }
     } else {
-        // Blazing solar-ember warhead for Köz Alev yelpazesi.
         add(new THREE.IcosahedronGeometry(1.45, 1), white);
         const halo = add(new THREE.TorusGeometry(2.1, 0.24, 6, 24), bright);
         halo.scale.z = 1.8;
