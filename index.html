@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Yelkıran · Ejderha Süvarisi</title>
+    <link rel="icon" href="wing.svg">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Yükleme Ekranı (tüm dosyalar hazırlanırken) -->
+    <div id="loading-screen">
+        <div class="loading-box">
+            <div class="loading-dragon"><img src="wing.svg" alt="" width="54"></div>
+            <h1 class="loading-title">Yelkıran</h1>
+            <div class="loading-spinner"></div>
+            <p class="loading-text">Hazırlanıyor<span class="loading-dots"><span>.</span><span>.</span><span>.</span></span></p>
+            <div class="loading-bar-track">
+                <div id="loading-bar-fill" class="loading-bar-fill"></div>
+            </div>
+            <p id="loading-status" class="loading-status">Dosyalar yükleniyor...</p>
+        </div>
+    </div>
+
+    <!-- 3D WebGL Canvas Container -->
+    <div id="game-container"></div>
+
+    <!-- Flight Reticle / Dynamic 3D Head-Tracking Crosshair -->
+    <div class="crosshair hidden" id="flight-crosshair">
+        <div class="crosshair-circle"></div>
+        <div class="crosshair-dot"></div>
+    </div>
+
+    <!-- Floating Event Notification -->
+    <div id="toast" class="hidden"></div>
+
+    <!-- Red Screen Flash on Damage -->
+    <div id="damage-flash" class="damage-flash"></div>
+
+    <!-- Game HUD -->
+    <div id="hud" class="hidden">
+        <div class="hud-top">
+            <!-- Left: Rider Profile & Telemetry -->
+            <div style="display: flex; align-items: center;">
+                <div class="profile-card glass-panel">
+                    <div class="profile-avatar"><img src="wing.svg" alt="" width="54"></div>
+                    <div class="profile-info">
+                        <span class="profile-name" id="hud-rider-name">Süvari</span>
+                        <span class="profile-sub" id="hud-rider-gender">Erkek Süvari</span>
+                    </div>
+                </div>
+
+                <div class="hud-stats-group">
+                    <div class="stat-box glass-panel speed-box">
+                        <span class="stat-label">Hız</span>
+                        <span class="stat-value"><span id="speed-val">0</span> <small>km/sa</small></span>
+                    </div>
+                    <div class="stat-box glass-panel">
+                        <span class="stat-label">İrtifa</span>
+                        <span class="stat-value"><span id="alt-val">0</span> <small>m</small></span>
+                    </div>
+                    <div class="stat-box glass-panel">
+                        <span class="stat-label">Mesafe</span>
+                        <span class="stat-value" id="dist-val">0.0 km</span>
+                    </div>
+                    <div class="stat-box glass-panel score-box">
+                        <span class="stat-label">Puan</span>
+                        <span class="stat-value" id="score-val">0</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Top Center: Horizontal Sliding Compass Bar with Player Blips -->
+            <div class="compass-container">
+                <canvas id="compass-canvas" width="560" height="38"></canvas>
+                <span class="compass-subtag">Pusula & Yakındaki Süvariler</span>
+            </div>
+
+            <!-- Right: Multiplayer Skies Panel -->
+            <div class="hud-top-right">
+                <div class="riders-card glass-panel">
+                    <div class="riders-header">
+                        <span class="riders-title">Süvariler (<span id="rider-count-val">1</span>)</span>
+                        <span class="room-badge">Çevrimiçi</span>
+                    </div>
+                    <div class="riders-list" id="riders-list">
+                        <!-- Dynamic list of players in sky -->
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom: Health & Turbo Bars & Controls -->
+        <div id="challenge" hidden></div><div class="hud-bottom">
+            <div class="gauge-container">
+                <div class="bar-wrapper">
+                    <span class="bar-tag">Can</span>
+                    <div class="progress-track health-track">
+                        <div id="health-fill" class="progress-fill health-fill"></div>
+                    </div>
+                </div>
+                <div class="bar-wrapper">
+                    <span class="bar-tag">Turbo</span>
+                    <div class="progress-track">
+                        <div id="stamina-fill" class="progress-fill"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="quick-hints" id="quick-hints">
+                [Boşluk/Shift] Gaz/Turbo (Bırakınca: Süzülme) | [W/S] Tırman/Dalış | [A/D] Dönüş | [Sol Tık/E] Ateş Topu | [C] Fare Uçuşu | [P] Duraklat
+            </div>
+        </div>
+    </div>
+
+    <!-- Start / 3D Customizer Studio Screen -->
+    <div id="start-screen" class="studio-overlay hidden">
+        <div class="customizer-sidebar">
+            <header><img src="wing.svg" alt="" width="54"><h1 class="screen-title">Yelkıran</h1></header>
+            <!-- Süvari Özelleştirme -->
+            <div class="cust-card">
+                <div class="cust-heading">Süvari</div>
+
+                <div class="cust-row">
+                    <span class="cust-label">Adın</span>
+                    <div class="name-input-wrap">
+                        <input aria-label="Süvari adı" type="text" id="rider-name-input" value="Ejderha Süvarisi" maxlength="16" placeholder="İsminizi yazın...">
+                    </div>
+                </div>
+
+                <div class="cust-row">
+                    <span class="cust-label">Cinsiyet</span>
+                    <div class="gender-selector">
+                        <button type="button" id="gender-male-btn" class="gender-btn active">
+                            Erkek
+                        </button>
+                        <button type="button" id="gender-female-btn" class="gender-btn">
+                            Kadın
+                        </button>
+                    </div>
+                </div>
+
+                <div class="cust-row">
+                    <span class="cust-label">Zırh</span>
+                    <div class="palette-swatches" id="rider-armor-palette">
+                        <button type="button" class="color-swatch selected" data-color="27272a" style="background: #27272a;" title="Obsidyen Çeliği" aria-label="Obsidyen Çeliği"></button>
+                        <button type="button" class="color-swatch" data-color="71717a" style="background: #71717a;" title="Şövalye Grisi" aria-label="Şövalye Grisi"></button>
+                        <button type="button" class="color-swatch" data-color="7f1d1d" style="background: #7f1d1d;" title="Ejderha Kızılı" aria-label="Ejderha Kızılı"></button>
+                        <button type="button" class="color-swatch" data-color="1e3a8a" style="background: #1e3a8a;" title="Safir Zırh" aria-label="Safir Zırh"></button>
+                        <button type="button" class="color-swatch" data-color="b45309" style="background: #b45309;" title="Altın Muhafız" aria-label="Altın Muhafız"></button>
+                    </div>
+                </div>
+
+                <div class="cust-row">
+                    <span class="cust-label">Pelerin</span>
+                    <div class="palette-swatches" id="rider-cape-palette">
+                        <button type="button" class="color-swatch selected" data-color="b91c1c" style="background: #b91c1c;" title="Kızıl Alev" aria-label="Kızıl Alev"></button>
+                        <button type="button" class="color-swatch" data-color="1d4ed8" style="background: #1d4ed8;" title="Safir Mavisi" aria-label="Safir Mavisi"></button>
+                        <button type="button" class="color-swatch" data-color="047857" style="background: #047857;" title="Zümrüt Yeşili" aria-label="Zümrüt Yeşili"></button>
+                        <button type="button" class="color-swatch" data-color="6b21a8" style="background: #6b21a8;" title="Kraliyet Moru" aria-label="Kraliyet Moru"></button>
+                        <button type="button" class="color-swatch" data-color="111827" style="background: #111827;" title="Gece Siyahı" aria-label="Gece Siyahı"></button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Ejderha Özelleştirme -->
+            <div class="cust-card">
+                <div class="cust-heading">Ejderha</div>
+
+                <div class="cust-row">
+                    <span class="cust-label">Pul</span>
+                    <div class="palette-swatches" id="dragon-scale-palette">
+                        <button type="button" class="color-swatch selected" data-color="991b1b" style="background: #991b1b;" title="Kızıl Alev Ejderhası" aria-label="Kızıl Alev Ejderhası"></button>
+                        <button type="button" class="color-swatch" data-color="0284c7" style="background: #0284c7;" title="Buz Ejderhası" aria-label="Buz Ejderhası"></button>
+                        <button type="button" class="color-swatch" data-color="059669" style="background: #059669;" title="Zümrüt Doğa Ejderhası" aria-label="Zümrüt Doğa Ejderhası"></button>
+                        <button type="button" class="color-swatch" data-color="18181b" style="background: #18181b;" title="Gölge Obsidyen Ejderhası" aria-label="Gölge Obsidyen Ejderhası"></button>
+                        <button type="button" class="color-swatch" data-color="d97706" style="background: #d97706;" title="Güneş Altını Ejderhası" aria-label="Güneş Altını Ejderhası"></button>
+                    </div>
+                </div>
+
+                <div class="cust-row">
+                    <span class="cust-label">Kanat</span>
+                    <div class="palette-swatches" id="dragon-wing-palette">
+                        <button type="button" class="color-swatch selected" data-color="5f1212" style="background: #5f1212;" title="Koyu Kızıl Zar" aria-label="Koyu Kızıl Zar"></button>
+                        <button type="button" class="color-swatch" data-color="164e63" style="background: #164e63;" title="Kutup Mavisi" aria-label="Kutup Mavisi"></button>
+                        <button type="button" class="color-swatch" data-color="14532d" style="background: #14532d;" title="Orman Yeşili" aria-label="Orman Yeşili"></button>
+                        <button type="button" class="color-swatch" data-color="4c1d95" style="background: #4c1d95;" title="Kozmik Mor" aria-label="Kozmik Mor"></button>
+                        <button type="button" class="color-swatch" data-color="f1f5f9" style="background: #f1f5f9;" title="Kar Beyazı" aria-label="Kar Beyazı"></button>
+                    </div>
+                </div>
+
+                <div class="cust-row">
+                    <span class="cust-label">Göz</span>
+                    <div class="palette-swatches" id="dragon-eye-palette">
+                        <button type="button" class="color-swatch selected" data-color="ff6600" style="background: #ff6600;" title="Ateş Turuncusu" aria-label="Ateş Turuncusu"></button>
+                        <button type="button" class="color-swatch" data-color="00e5ff" style="background: #00e5ff;" title="Büyülü Mavi" aria-label="Büyülü Mavi"></button>
+                        <button type="button" class="color-swatch" data-color="10b981" style="background: #10b981;" title="Zümrüt Işığı" aria-label="Zümrüt Işığı"></button>
+                        <button type="button" class="color-swatch" data-color="c084fc" style="background: #c084fc;" title="Kozmik Parıltı" aria-label="Kozmik Parıltı"></button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="cust-card">
+              <label class="cust-heading" for="route">Uçuş</label>
+              <select id="route"><option value="free">Serbest uçuş</option><option value="sprint">Zamana karşı · 1 km</option><option value="rings">Halka avı · 5 halka</option></select>
+              <p id="route-note"></p>
+            </div>
+            <button id="start-btn" class="btn-primary">Uçuşa başla <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
+        </div>
+        <div class="orbit">
+          <button id="spin" aria-label="Otomatik döndür" aria-pressed="false"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg></button>
+          <span>Modeli sürükle</span>
+          <button id="far" aria-label="Uzaklaştır"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+          <button id="near" aria-label="Yaklaştır"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+        </div>
+        <!-- Sağ panel: puan listesi -->
+        <div class="studio-rightside">
+            <details class="leaderboard-card">
+               <summary><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3h10v7a5 5 0 0 1-10 0ZM7 5H3q0 7 5 7m9-7h4q0 7-5 7m-4 3v5m-5 1h10"/></svg> Sıralama</summary>
+               <div id="leaderboard-list" class="leaderboard-list"></div>
+               <div class="leaderboard-rules">Halka +5 · Ağaç +3 · Rakip +20</div>
+            </details>
+        </div>
+    </div>
+
+    <!-- Pause Screen -->
+    <div id="pause-screen" class="screen-overlay hidden">
+        <div class="screen-card glass-panel">
+            <h1 class="screen-title">DURAKLATILDI</h1>
+            <p class="screen-subtitle">W / S &nbsp; Tırman ve dal<br>A / D &nbsp; Dönüş<br>Boşluk &nbsp; Kalkış ve turbo<br>E &nbsp; Ateş &nbsp; · &nbsp; M &nbsp; Ses</p>
+            <button id="resume-btn" class="btn-primary">Uçuşa dön</button><button class="exit" onclick="location.reload()">Ana menü</button>
+        </div>
+    </div>
+
+    <!-- Touch Controls (tablet/telefon) : CSS ile sadece dokunmatikte + oyundayken görünür -->
+    <div id="touch-controls">
+        <div id="touch-stick-zone">
+            <div id="touch-stick-base">
+                <div id="touch-stick-knob"></div>
+            </div>
+            <span class="touch-label">YÖN</span>
+        </div>
+        <div id="touch-buttons">
+            <button id="touch-fire" class="touch-btn fire" type="button"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2q1 6-5 9l-1-4Q0 20 12 22Q24 20 18 7l-2 5Z"/></svg><span>ATEŞ</span></button>
+            <button id="touch-boost" class="touch-btn boost" type="button"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 18 7-7 7 7M5 11l7-7 7 7"/></svg><span>GAZ</span></button>
+        </div>
+        <button aria-label="Duraklat" id="touch-pause" class="touch-btn pause" type="button"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+    </div>
+
+    <!-- Libraries -->
+    <script src="vendor/three.min.js"></script>
+    <script src="vendor/peerjs.min.js"></script>
+
+    <!-- Game Modules -->
+    <script src="js/audio.js"></script>
+    <script src="js/terrain.js"></script>
+    <script src="js/rider.js"></script>
+    <script src="js/dragon.js"></script>
+    <script src="js/multiplayer.js"></script>
+    <script src="js/routes.js"></script>
+    <script src="js/main.js"></script>
+</body>
+</html>

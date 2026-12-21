@@ -1,0 +1,9 @@
+.DS_Store
+.env*
+.user.ini
+/data/
+/gamsizhayat.com.tr/
+*.tar.gz
+*.zip
+*.log
+node_modules/
