@@ -906,6 +906,9 @@ body.is-touch #challenge {top:64px;left:12px;transform:none}
 .palette[open] summary::after {content:'−'}
 .palette .cust-card {padding:14px 0 12px}
 .palette-note {font-size:12px;line-height:1.4;color:#45615b}
+.online-pool-badge {display:flex;align-items:center;gap:7px;font:600 12px/1.3 system-ui;color:#45615b;padding-top:2px}
+.online-pool-badge::before {content:'';width:8px;height:8px;border-radius:50%;background:#d97706;flex-shrink:0}
+.online-pool-badge[data-ready="1"]::before {background:#059669}
 .customizer-sidebar {gap:clamp(12px,2.3vh,24px)}
 #ultimate {display:flex;align-items:center;gap:9px;position:absolute;right:24px;bottom:75px;pointer-events:auto;background:#153632ed;color:#fff5dc;border:0;padding:10px 14px;border-radius:4px;font:600 14px system-ui}
 #ultimate::after {content:'';position:absolute;bottom:0;left:0;width:var(--fill);height:3px;background:#edb852}

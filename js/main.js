@@ -168,15 +168,23 @@ class Game {
     }
 
     initLights() {
-        this.hemi=new THREE.HemisphereLight(0xffefd9,0x92899e,1);
-        this.sunLight=new THREE.DirectionalLight(0xffeed5,2);
-        this.sunLight.castShadow=true;
-        this.sunLight.shadow.mapSize.set(1024,1024);
-        Object.assign(this.sunLight.shadow.camera,{left:-38,right:38,top:38,bottom:-38,far:1600});
+        this.hemi = new THREE.HemisphereLight(0xffefd9, 0x92899e, 1);
+        this.sunLight = new THREE.DirectionalLight(0xffeed5, 2);
+        this.sunLight.castShadow = true;
+        this.sunLight.shadow.mapSize.set(2048, 2048);
+        Object.assign(this.sunLight.shadow.camera, {
+            left: -210,
+            right: 210,
+            top: 210,
+            bottom: -210,
+            near: 10,
+            far: 1500,
+        });
         this.sunLight.shadow.camera.updateProjectionMatrix();
-        this.sunLight.shadow.normalBias=.038;
-        this.studioLight=new THREE.PointLight(0xffedda,1.6,32);
-        this.scene.add(this.hemi,this.sunLight,this.sunLight.target,this.studioLight);
+        this.sunLight.shadow.bias = -0.00035;
+        this.sunLight.shadow.normalBias = 0.042;
+        this.studioLight = new THREE.PointLight(0xffedda, 1.6, 32);
+        this.scene.add(this.hemi, this.sunLight, this.sunLight.target, this.studioLight);
     }
 
     initEntities() {
@@ -291,6 +299,11 @@ class Game {
     }
 
     reportScore(event) {
+        if (this._scoresUnsupported) return;
+        if (/\.(workers\.dev|pages\.dev|github\.io|netlify\.app|vercel\.app)$/i.test(location.hostname || '')) {
+            this._scoresUnsupported = true;
+            return;
+        }
         try {
             fetch(this.SCORE_API, {
                 method: 'POST',
@@ -302,18 +315,35 @@ class Game {
                 }),
                 cache: 'no-store',
                 keepalive: true
-            }).then(r => r.ok ? r.json() : null).then(j => {
+            }).then(r => {
+                const ct = (r.headers.get('content-type') || '').toLowerCase();
+                if (r.status === 404 || r.status === 405 || !ct.includes('application/json')) {
+                    this._scoresUnsupported = true;
+                    return null;
+                }
+                return r.ok ? r.json() : null;
+            }).then(j => {
                 if (j && j.board) this.paintBoard(j.board);
             }).catch(() => {});
         } catch (e) {}
     }
 
     async fetchBoard() {
+        if (this._scoresUnsupported) return null;
+        if (/\.(workers\.dev|pages\.dev|github\.io|netlify\.app|vercel\.app)$/i.test(location.hostname || '')) {
+            this._scoresUnsupported = true;
+            return null;
+        }
         try {
             const ctrl = new AbortController();
             const to = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 5000);
             const r = await fetch(this.SCORE_API, { cache: 'no-store', signal: ctrl.signal });
             clearTimeout(to);
+            const ct = (r.headers.get('content-type') || '').toLowerCase();
+            if (r.status === 404 || r.status === 405 || !ct.includes('application/json')) {
+                this._scoresUnsupported = true;
+                return null;
+            }
             if (!r.ok) return null;
             const j = await r.json();
             return (j && Array.isArray(j.board)) ? j.board : null;
@@ -607,13 +637,15 @@ class Game {
         this.screenShakeIntensity = Math.min(3.5, this.screenShakeIntensity + intensity);
     }
 
-    shootFireball(origin, direction, dragonSpeed, shooterId, shooterName, colorHex, broadcast = true, type = this.dragon.breed.id, hand = 0, ulti = false) {
+    shootFireball(origin, direction, dragonSpeed, shooterId, shooterName, colorHex, broadcast = true, type = this.dragon.breed.id, hand = 0, ulti = false, shotId = '') {
         const fb = this.getFreeFireball();
         if (!fb || !Number.isFinite(dragonSpeed) || !Number.isFinite(direction.lengthSq()) || direction.lengthSq() < 0.01) return;
         if (!Number.isInteger(type) || !BREEDS[type]) type = 0;
         if (ulti) hand = 0;
         else if (hand !== 1 && hand !== -1) hand = this.nextHand *= -1;
         const col = BREEDS[type].flame;
+        const sid = shotId || (shooterId + '_s' + (++this._shotSeq || (this._shotSeq = 1)).toString(36));
+        fb.shotId = sid;
         fb.launch(origin, direction, dragonSpeed, shooterId, shooterName, col, hand, type, ulti);
         if (shooterId === this.multiplayer.localId && origin.distanceToSquared(this.dragon.group.position) < 625) {
             this.muzzle.color.setHex(col);
@@ -625,6 +657,7 @@ class Game {
                 type: 'shoot_fireball',
                 senderId: shooterId,
                 shooterName: shooterName,
+                shotId: sid,
                 origin: [origin.x, origin.y, origin.z],
                 dir: [direction.x, direction.y, direction.z],
                 speed: dragonSpeed,
@@ -1155,7 +1188,7 @@ class Game {
         }
         if (hitRing) return;
 
-        // D. Dragon PvP Collision (squared distance)
+        // D. Dragon PvP Collision (squared distance + deduplicated cross-latency hit_confirm)
         if (fb.shooterId === this.multiplayer.localId) {
             let hitDragon = false;
             for (const remote of this.multiplayer.remotePlayers.values()) {
@@ -1172,6 +1205,13 @@ class Game {
                             this.addScore(this.KILL_POINTS, `${remote.name} düşürüldü!`, 'kill');
                             remote.health = 100;
                         }
+                    } else if (this.multiplayer) {
+                        this.multiplayer.broadcastPacket({
+                            type: 'hit_confirm',
+                            targetId: remote.id,
+                            shotId: fb.shotId || '',
+                            attackerName: this.riderName
+                        });
                     }
                     hitDragon = true;
                     break;
@@ -1183,7 +1223,9 @@ class Game {
                 this.explodeFireball(pos, fb.color, 'dragon');
                 fb.active = false;
                 fb.group.visible = false;
-                this.takeDamage(25, fb.shooterName, fb.shooterId);
+                if (!this.multiplayer || this.multiplayer.markShotProcessed(fb.shotId)) {
+                    this.takeDamage(25, fb.shooterName, fb.shooterId);
+                }
                 return;
             }
         }
@@ -2288,11 +2330,12 @@ class Game {
         this.cameraTarget.lerp(_CAM_LOOK, delta * 7.0);
         this.camera.lookAt(this.cameraTarget);
 
-        // Dynamic bullet dive camera zoom & speed FOV
+        // Dynamic bullet dive camera zoom & speed FOV (+ ultimate dash/leap FOV warp punch)
+        this.fovPunch = THREE.MathUtils.damp(this.fovPunch || 0, 0, 4.6, delta);
         const speedFactor = Math.min(1.55, this.speed / this.maxSpeed);
         const baseFOV = (this.locomotionMode === 'ground') ? 58 : 60;
-        const targetFOV = baseFOV + speedFactor * 20;
-        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFOV, delta * 3.5);
+        const targetFOV = baseFOV + speedFactor * 20 + this.fovPunch;
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFOV, delta * 5.2);
         this.camera.updateProjectionMatrix();
 
         // Subtle aerodynamic vibration at bullet dive speeds (>140 km/h)

@@ -56,7 +56,7 @@ Telefonda sol çubukla yön verin. Kalkış için Gaz düğmesine dokunun.
 
 ## Gökyüzü ve çizim
 
-Gün döngüsü yaklaşık 5 dakika 20 saniye sürer. Gün doğumu, öğle, gün batımı ve gece seçenekleri ışığı sabitler. Su, arazinin ve gökyüzünün yansımasını ikinci bir kamerayla iki karede bir günceller. Yakındaki ağaçlar tam detaylı ve gölgeli, uzaktaki ağaçlar düşük üçgenli toplu (instanced LOD) geometriyle çizilir; duraklatma ekranında gereksiz 3B çizim durdurulur.
+Gün döngüsü yaklaşık 5 dakika 20 saniye sürer. Gün doğumu, öğle, gün batımı ve gece seçenekleri ışığı sabitler. Su, arazinin ve gökyüzünün yansımasını ikinci bir kamerayla iki karede bir günceller. Yakındaki ve orta mesafedeki ağaçlar arazi üzerine gerçek zamanlı güneş ve ay gölgesi düşürür; uzaktaki ağaçlar düşük üçgenli toplu (instanced LOD) geometriyle çizilir ve duraklatma ekranında gereksiz 3B çizim durdurulur.
 
 ![Obsidyen ve süvarisi gün batımında](docs/gun-batimi.png)
 
@@ -70,9 +70,9 @@ node tests/game.mjs
 node tests/duel.mjs
 ```
 
-## Veri ve bağlantı
+## Veri ve çevrimiçi ortak havuz
 
-Yerelde aynı adresi iki sekmede açarak çok oyunculu uçuşu deneyebilirsiniz. Yerel adreslerde PeerJS bulut bağlantısı kapalıdır. Diğer alan adlarında WebRTC ve yedek HTTP eşitlemesi kullanılır. Özel TURN sunucusu yapılandırılmamıştır.
+Canlı yayında ([yelkiran.ugurhancolak5544.workers.dev](https://yelkiran.ugurhancolak5544.workers.dev/) veya herhangi bir alan adında) siteyi açan oyuncular menü ekranındayken 6 yuvalı WebRTC işaretçi havuzuna (`yelkiran-pool-*`) otomatik bağlanır. Uçuşa başlayan yeni süvari, gökyüzündeki aktif süvarilerin arkasına doğar; ağ gecikmelerine karşı tekil atış kimlikli isabet doğrulaması ve çok sekmeli/çok eşli röle (TTL-2 mesh relay) çalışır. Yerelde (`127.0.0.1` / `localhost`) aynı adresi iki sekmede açarak çok oyunculu uçuşu deneyebilirsiniz.
 
 PHP, yazılabilir bir `data/` dizininde `scores.jsonl` dosyasını oluşturur. Sıralama aynı adla oynanan uçuşların puanlarını toplar. Skor olayları oyuncu cihazında üretilir ve sunucuda oyun simülasyonuyla doğrulanmaz.
 

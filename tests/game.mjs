@@ -138,9 +138,12 @@ try {
                     g.takeDamage(10);
                     effect = g.health === 20;
                     break;
-                case 2:
-                    effect = d.group.position.z === -160;
+                case 2: {
+                    const streakZ = d.rig.position.z;
+                    d.update(0.08, 0.9, true, 0, 0, true, 0.5, 'flying');
+                    effect = d.group.position.z === -160 && d.dashTime > 0 && streakZ > d.rig.position.z && g.fovPunch > 10;
                     break;
+                }
                 case 3:
                     u.update(8);
                     effect = g.health === 84;
@@ -162,10 +165,18 @@ try {
                 case 8:
                     effect = count() === 12 && g.fireballs.filter((f) => f.active).every((f) => f.ulti && f.hand === 0);
                     break;
-                case 9:
-                    u.update(1.6);
-                    effect = d.group.position.y === 265;
+                case 9: {
+                    const y0 = d.group.position.y;
+                    u.update(0.4);
+                    const earlyGain = d.group.position.y - y0;
+                    const pitchedUp = g.pitch > 0.3 && d.leapTime > 0;
+                    u.update(0.8);
+                    const yMid = d.group.position.y;
+                    u.update(0.4);
+                    const lateGain = d.group.position.y - yMid;
+                    effect = Math.abs(d.group.position.y - 265) < 0.001 && earlyGain > lateGain * 2.5 && pitchedUp;
                     break;
+                }
             }
             u.update(25);
             if (u.effect.aura.visible) visualOk = false;
@@ -378,12 +389,15 @@ try {
 
         return {
             lodRatio: farTris / nearTris,
+            allCastShadow: t.batches.every((pair) => pair[0].castShadow && pair[1].castShadow),
+            wideShadowFrustum: g.sunLight.castShadow && g.sunLight.shadow.camera.right >= 200,
             removedBoth: beforeInstances - afterInstances === (nearTree ? 1 : 0) + (farTree ? 1 : 0),
             chunkCount: t.chunks.size,
             geoDelta: Math.abs(endGeos - midGeos),
         };
     });
     assert(worldStats.lodRatio < 0.2, 'Far tree LOD geometry must use <20% triangles of near geometry');
+    assert(worldStats.allCastShadow && worldStats.wideShadowFrustum, 'Forest trees must cast shadows across wide shadow frustum');
     assert(worldStats.removedBoth, 'Both near and far LOD trees must break cleanly');
     assert.equal(worldStats.chunkCount, 49);
     assert(worldStats.geoDelta <= 10, 'Chunk region transitions must dispose pruned geometries cleanly');

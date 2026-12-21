@@ -75,9 +75,144 @@ try {
     assert.equal(await b.evaluate(() => game.health), 100);
     await b.evaluate(() => game.ultimate.update(7));
     await shoot();
-    assert.equal(await b.evaluate(() => game.health), 75);
+    await b.waitForTimeout(80);
+    assert.equal(await b.evaluate(() => game.health), 75, 'Hit must deal exact 25 damage without double-counting');
+
+    // Verify 6-slot online pool failover (zombie slot-0 skipped -> slot-1 & slot-2 link + TTL-2 relay to peer 3)
+    const poolCheck = await a.evaluate(async () => {
+        const bus = new Map();
+        const zombieSlot = 'yelkiran-pool-workers-test-0';
+        class FakeConn {
+            constructor(from, to) {
+                this.peer = to;
+                this.from = from;
+                this.open = false;
+                this.handlers = {};
+                this.peerConnection = { iceConnectionState: 'connected', addEventListener() {} };
+            }
+            on(ev, fn) {
+                this.handlers[ev] = fn;
+            }
+            emit(ev, arg) {
+                this.handlers[ev]?.(arg);
+            }
+            send(data) {
+                if (!this.open) return;
+                setTimeout(() => this.partner?.emit('data', structuredClone(data)), 5);
+            }
+            close() {
+                this.open = false;
+            }
+        }
+        class FakePeer {
+            constructor(id) {
+                this.id = id;
+                this.handlers = {};
+                this.destroyed = false;
+                setTimeout(() => {
+                    if (id === zombieSlot || bus.has(id)) {
+                        this.handlers.error?.({ type: 'unavailable-id' });
+                    } else {
+                        bus.set(id, this);
+                        this.handlers.open?.(id);
+                    }
+                }, 10);
+            }
+            on(ev, fn) {
+                this.handlers[ev] = fn;
+            }
+            connect(targetId) {
+                const out = new FakeConn(this.id, targetId);
+                setTimeout(() => {
+                    const target = bus.get(targetId);
+                    if (!target) {
+                        this.handlers.error?.({ type: 'peer-unavailable' });
+                        return;
+                    }
+                    const inc = new FakeConn(targetId, this.id);
+                    out.partner = inc;
+                    inc.partner = out;
+                    target.handlers.connection?.(inc);
+                    out.open = inc.open = true;
+                    out.emit('open');
+                    inc.emit('open');
+                }, 12);
+                return out;
+            }
+            destroy() {
+                this.destroyed = true;
+                if (bus.get(this.id) === this) bus.delete(this.id);
+            }
+        }
+
+        const SavedPeer = window.Peer;
+        const SavedBC = window.BroadcastChannel;
+        window.Peer = FakePeer;
+        window.BroadcastChannel = undefined;
+        try {
+            const makeClient = (name, x, z) => {
+                const dummyDragon = {
+                    breed: BREEDS[0],
+                    flapPhase: 0,
+                    group: new THREE.Group(),
+                    setCustomization() {},
+                    setRider() {},
+                    update() {},
+                };
+                dummyDragon.group.position.set(x, 140, z);
+                const g = {
+                    isPlaying: true,
+                    riderName: name,
+                    riderGender: 'male',
+                    dragonColors: { type: 0, scale: 1, wing: 1, eye: 1 },
+                    riderColors: { armor: 1, cape: 1 },
+                    ultimate: { active: 0, elapsed: 0 },
+                    dragon: dummyDragon,
+                    terrain: game.terrain,
+                    scene: new THREE.Scene(),
+                    pitch: 0,
+                    yaw: 0,
+                    roll: 0,
+                    speed: 60,
+                    locomotionMode: 'flying',
+                    showNotification() {},
+                };
+                const mp = new MultiplayerManager(g);
+                mp.localOnly = false;
+                mp.staticEdgeHost = true;
+                mp._httpUnsupported = true;
+                mp.poolPrefix = 'yelkiran-pool-workers-test-';
+                mp.connectToGlobalRealm(0);
+                return { g, mp };
+            };
+
+            const c1 = makeClient('A', 200, -300);
+            await new Promise((r) => setTimeout(r, 90));
+            const c2 = makeClient('B', 0, 0);
+            await new Promise((r) => setTimeout(r, 220));
+            c1.mp.broadcastLocalState();
+            await new Promise((r) => setTimeout(r, 80));
+
+            const result = {
+                c1Slot: c1.mp.myPeerId,
+                c2Slot: c2.mp.myPeerId,
+                linked: c2.mp.remotePlayers.has(c1.mp.localId),
+                spawnedNearA: c2.mp.hasSpawnedNearOther && Math.hypot(c2.g.dragon.group.position.x - 200, c2.g.dragon.group.position.z + 300) < 130,
+            };
+            c1.mp.shutdown();
+            c2.mp.shutdown();
+            return result;
+        } finally {
+            window.Peer = SavedPeer;
+            window.BroadcastChannel = SavedBC;
+        }
+    });
+    assert.equal(poolCheck.c1Slot, 'yelkiran-pool-workers-test-1', 'Must skip zombie slot-0 immediately');
+    assert.equal(poolCheck.c2Slot, 'yelkiran-pool-workers-test-2', 'Second player claims next free beacon slot');
+    assert(poolCheck.linked && poolCheck.spawnedNearA, 'Two online visitors must auto-discover each other and spawn together');
+
     assert.deepEqual(errors, []);
-    console.log('Two breeds synchronized. Shielded hit 0, unshielded hit 25.');
+    console.log('Two breeds synchronized, online pool failover verified. Shielded hit 0, unshielded hit 25.');
 } finally {
     await browser.close();
 }

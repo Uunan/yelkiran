@@ -64,11 +64,28 @@ BREEDS.forEach((b,i)=>{
 class Dragon {
     constructor(type = 0) {
         this.group = new THREE.Group();
+        this.group.userData.dragon = this;
         this.rig = Rig.node(this.group);
         this.time = this.flapPhase = this.stride = this.hit = this.roar = 0;
+        this.dashTime = this.dashDuration = this.dashDist = 0;
+        this.leapTime = this.leapDuration = 0;
         this.fold = 1;
 
         this.setBreed(type);
+    }
+
+    triggerDash(distance = 30, duration = 0.44) {
+        this.dashDist = distance;
+        this.dashDuration = duration;
+        this.dashTime = 0.0001;
+        if (this.rig && this.breed) {
+            this.rig.position.z = distance / Math.max(0.5, this.breed.size);
+        }
+    }
+
+    triggerLeap(duration = 1.6) {
+        this.leapDuration = duration;
+        this.leapTime = 0.0001;
     }
 
     setBreed(id) {
@@ -535,32 +552,84 @@ class Dragon {
         const { sin, cos, abs } = Math;
         const t = (this.time += dt),
             ground = mode === 'ground';
+
+        // Advance forward-lunge (dash) and skyward-jump (leap) biomechanical phases.
+        let dashTuck = 0,
+            dashFlare = 0,
+            dashZ = 0;
+        if (this.dashTime > 0 && this.dashDuration > 0) {
+            this.dashTime += dt;
+            const p = this.dashTime / this.dashDuration;
+            if (p >= 1) {
+                this.dashTime = this.dashDuration = 0;
+            } else {
+                // First half: aerodynamic falcon tuck + supersonic streak into arrival point; second half: wide wing-brake flare.
+                const streak = Math.max(0, 1 - p / 0.52);
+                dashZ = (this.dashDist / Math.max(0.5, this.breed.size)) * Math.pow(streak, 2.8);
+                dashTuck = p < 0.46 ? Math.sin((p / 0.46) * Math.PI * 0.85) : 0;
+                dashFlare = p >= 0.38 ? Math.sin(((p - 0.38) / 0.62) * Math.PI) : 0;
+            }
+        }
+
+        let leapThrust = 0,
+            leapClimb = 0;
+        if (this.leapTime > 0 && this.leapDuration > 0) {
+            this.leapTime += dt;
+            const p = this.leapTime / this.leapDuration;
+            if (p >= 1) {
+                this.leapTime = this.leapDuration = 0;
+            } else {
+                leapThrust = p < 0.24 ? Math.sin((p / 0.24) * Math.PI) : 0;
+                leapClimb = Math.sin(Math.pow(p, 0.72) * Math.PI);
+            }
+        }
+
         this.fold = THREE.MathUtils.damp(this.fold, ground ? 1 : 0, 5.7, dt);
-        const f = this.fold,
+        const f = Math.min(1, Math.max(0, this.fold * (1 - leapClimb) + dashTuck * 0.34 - dashFlare * 0.25)),
             run = f * Math.min(1, abs(walk) / 8);
         this.stride += walk * dt * 1.04;
-        this.flapPhase += dt * Math.sqrt(this.breed.agility) * (boost ? 12.4 : flap ? 5.6 : 1.65);
-        const targetPower = boost || flap || (!ground && f > 0.12) ? 1 : 0.16;
+        const flapTempo = boost || leapClimb > 0.15 ? 13.2 : flap ? 5.6 : 1.65;
+        this.flapPhase += dt * Math.sqrt(this.breed.agility) * flapTempo * (1 - dashTuck * 0.75);
+        const targetPower = boost || flap || leapClimb > 0.1 || dashFlare > 0.1 || (!ground && f > 0.12) ? 1 : 0.16;
         this.power = THREE.MathUtils.damp(this.power ?? 0.16, targetPower, 5, dt);
         const power = this.power;
-        const beat = sin(this.flapPhase) * power;
-        this.rig.position.y = 0.027 * sin(t * 2.3) + abs(sin(this.stride)) * 0.074 * run - 0.25 * beat * (1 - f);
-        this.rig.rotation.x = 0.025 * sin(2 * t) + beat * 0.045 * (1 - f);
+        const beat =
+            sin(this.flapPhase) * power * (1 - dashTuck * 0.8) -
+            1.15 * leapThrust -
+            0.78 * dashFlare;
+
+        this.rig.position.z = dashZ;
+        this.rig.position.y =
+            0.027 * sin(t * 2.3) +
+            abs(sin(this.stride)) * 0.074 * run -
+            0.25 * beat * (1 - f) +
+            0.35 * leapThrust;
+        this.rig.rotation.x =
+            0.025 * sin(2 * t) +
+            beat * 0.045 * (1 - f) -
+            0.14 * dashTuck +
+            0.24 * dashFlare +
+            0.44 * leapClimb;
         this.neck.rotation.set(
-            0.042 * cos(t * 2.3) + 0.1 * f - 0.13 * beat * (1 - f),
+            0.042 * cos(t * 2.3) + 0.1 * f - 0.13 * beat * (1 - f) - 0.18 * dashTuck + 0.22 * leapClimb,
             0.145 * f * sin(t * 0.89) - bank * 0.22,
             bank * 0.12,
         );
-        this.headGroup.rotation.set(-this.neck.rotation.x + 0.018 * sin(t * 3), -0.42 * this.neck.rotation.y, bank * 0.1);
+        this.headGroup.rotation.set(
+            -this.neck.rotation.x * (1 - 0.45 * leapClimb) + 0.018 * sin(t * 3),
+            -0.42 * this.neck.rotation.y,
+            bank * 0.1,
+        );
         this.jaw.rotation.x = -0.052 - 0.41 * this.roar;
         this.roar = Math.max(0, this.roar - dt * 3);
         this.hit = Math.max(0, this.hit - dt);
         this.skin.emissive.setRGB(this.hit * 3, 0, 0);
-        this.wings.forEach((pose) => pose(f, beat, this.flapPhase, bank, Math.max(0, -pitch)));
+        const wingSweep = Math.max(-0.42, Math.max(0, -pitch) + dashTuck * 1.05 - dashFlare * 0.48 - leapThrust * 0.25);
+        this.wings.forEach((pose) => pose(f, beat, this.flapPhase, bank, wingSweep));
         for (const { hip, knee, foot, front, s } of this.legs) {
             const phase = this.stride + (front ? 0 : Math.PI) + (s === 1 ? 0 : Math.PI);
             const lift = run * Math.max(0, cos(phase));
-            hip.rotation.x = 0.61 * run * sin(phase) - (1 - f) * 1.48 + 0.35 * lift;
+            hip.rotation.x = 0.61 * run * sin(phase) - (1 - f) * (1.48 + 0.25 * dashTuck - 0.35 * dashFlare) + 0.35 * lift;
             knee.rotation.x = -0.85 * lift + (1 - f) * 0.86;
             foot.rotation.x = -hip.rotation.x - knee.rotation.x - (1 - f) * 1.36;
             // Absorb idle chest motion at the ankle while the paw is planted.
@@ -568,10 +637,15 @@ class Dragon {
         }
         this.tail.forEach((joint, i) => {
             joint.rotation.y =
-                0.084 * sin(t * (2.1 - f * 0.9) - i * 0.41) + bank * 0.097 + run * 0.06 * cos(this.stride - i * 0.46);
-            joint.rotation.x = 0.033 * cos(3 * t - i * 0.47) + 0.039 * pitch + (i === 0 ? 0.12 * f : -0.021 * f);
+                (1 - dashTuck * 0.7) * 0.084 * sin(t * (2.1 - f * 0.9) - i * 0.41) +
+                bank * 0.097 +
+                run * 0.06 * cos(this.stride - i * 0.46);
+            joint.rotation.x =
+                0.033 * cos(3 * t - i * 0.47) +
+                0.039 * (pitch + leapClimb * 0.7 - dashFlare * 0.8) +
+                (i === 0 ? 0.12 * f : -0.021 * f);
         });
-        this.rider?.update(dt, speed, beat, pitch, bank, f);
+        this.rider?.update(dt, speed + dashTuck * 1.2 + leapClimb * 0.6, beat, pitch + leapClimb * 0.35, bank, f);
     }
     getMouthWorldPosition(out = new THREE.Vector3()) {
         return this.mouthPoint.getWorldPosition(out);

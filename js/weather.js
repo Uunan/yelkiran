@@ -151,10 +151,34 @@ class Weather {
         this.meadow.visible =
             Math.hypot(pos.x, pos.z) < 145 && terrain.craters.every((c) => Math.hypot(c.x, c.z) > 22 + c.radius);
         sunLight.color.setHex(0xc7dbff).lerp(new THREE.Color(0xfff6db).lerp(new THREE.Color(0xffac64), gold), day);
-        sunLight.intensity = 0.42 + day * 1.68;
-        sunLight.position.copy(pos).addScaledVector(u.sun.value, 440);
-        sunLight.position.y = pos.y + Math.max(105, h * 460);
-        sunLight.target.position.copy(pos);
+        sunLight.intensity = 0.45 + day * 1.65;
+
+        // Center the 420m shadow frustum slightly ahead of the camera/dragon and snap to texels so hillside tree shadows stay crisp.
+        let focusX = pos.x,
+            focusZ = pos.z;
+        if (this.game.isMenuStudio) {
+            focusX = 18;
+            focusZ = -35;
+        } else if (this.game.camera) {
+            const camDir = this.game.camera.getWorldDirection(this._shadowDir || (this._shadowDir = new THREE.Vector3()));
+            focusX = pos.x + camDir.x * 65;
+            focusZ = pos.z + camDir.z * 65;
+        }
+        focusX = Math.round(focusX * 2) * 0.5;
+        focusZ = Math.round(focusZ * 2) * 0.5;
+        const focusGround = Math.max(this.sea, terrain.getHeight(focusX, focusZ));
+        const focusY = Math.round(THREE.MathUtils.lerp(focusGround, pos.y, 0.35) * 2) * 0.5;
+
+        const lightDir =
+            h > 0.03
+                ? u.sun.value
+                : (this._moonDir || (this._moonDir = new THREE.Vector3(-0.21, 0.36, -1).normalize()));
+        sunLight.target.position.set(focusX, focusY, focusZ);
+        sunLight.position.set(
+            focusX + lightDir.x * 520,
+            focusY + Math.max(145, lightDir.y * 520),
+            focusZ + lightDir.z * 520,
+        );
         studioLight.intensity = this.game.isMenuStudio ? 2.28 : 0.51;
         studioLight.position.copy(pos).lerp(this.game.camera.position, 0.42);
         studioLight.position.y += 5;

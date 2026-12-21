@@ -112,7 +112,7 @@ class TerrainManager {
             return [false, true].map((near) => {
                 const batch = new THREE.InstancedMesh(near ? nearGeo : farGeo, this.forest.material, near ? 512 : 4606);
                 batch.count = 0;
-                batch.castShadow = near;
+                batch.castShadow = true;
                 batch.receiveShadow = true;
                 batch.frustumCulled = false;
                 scene.add(batch);
@@ -364,7 +364,7 @@ class TerrainManager {
                 const d = Math.hypot(tree.position.x - x, tree.position.z - z);
                 if (d > 1280) continue;
                 const layers = this.batches[tree.userData.variety];
-                const batch = layers[d < 185 ? 1 : 0];
+                const batch = layers[d < 230 ? 1 : 0];
                 if (batch.count < batch.instanceMatrix.count) {
                     batch.setMatrixAt(batch.count++, tree.matrix);
                 }

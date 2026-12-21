@@ -46,14 +46,23 @@ class Ultimate {
                 p.addScaledVector(forward, 160);
                 p.y = Math.max(p.y, g.terrain.seaLevel + 12, g.terrain.getHeight(p.x, p.z) + 12);
                 const shift = p.clone().sub(start);
-                g.camera.position.add(shift);
+                // Keep camera slightly trailing behind the blink arrival so the player sees & feels the supersonic forward lunge.
+                g.camera.position.addScaledVector(shift, 0.83);
                 g.cameraTarget.add(shift);
+                if (g._prevDragonPos) g._prevDragonPos.copy(p);
+                g.speed = Math.max(g.speed + 46, b.topSpeed * 0.94);
+                g.fovPunch = 16;
+                g.triggerScreenShake?.(1.15);
+                d.triggerDash?.(32, 0.46);
                 this.effect.markJump(start, p);
                 break;
             }
             case 4:
                 takeOff();
                 g.stamina = g.maxStamina;
+                g.speed = Math.max(g.speed + 38, b.topSpeed * 0.9);
+                g.fovPunch = 11;
+                d.triggerDash?.(14, 0.34);
                 break;
             case 5: {
                 const drops = [];
@@ -75,10 +84,20 @@ class Ultimate {
                     fire(p.clone().addScaledVector(dir, 5), dir, 92);
                 }
                 break;
-            case 9:
+            case 9: {
+                const wasLow = p.y - Math.max(g.terrain.seaLevel, g.terrain.getHeight(p.x, p.z)) < 14;
                 takeOff();
                 g.verticalSpeed = 0;
+                g.pitch = 0.54;
+                g.targetPitch = 0.34;
+                g.fovPunch = 9;
+                if (wasLow) {
+                    const floorY = Math.max(g.terrain.seaLevel, g.terrain.getHeight(p.x, p.z));
+                    g.createLandingDustShockwave?.(new THREE.Vector3(p.x, floorY, p.z), 52);
+                }
+                d.triggerLeap?.(1.6);
                 break;
+            }
         }
         window.soundSystem?.playUltimate(b.id);
         this.update(0);
@@ -122,7 +141,15 @@ class Ultimate {
                         g.stamina = Math.min(g.maxStamina, g.stamina + 25);
                     }
                 }
-            if (this.id === 9) pos.y += step * 50;
+            if (this.id === 9) {
+                // Explosive initial upward jump impulse smoothly decelerating under gravity to +80.0 m exact apex.
+                const ease = (u) => 1 - Math.pow(1 - Math.min(1, Math.max(0, u)), 2.35);
+                const prevFrac = ease((this.elapsed - step) / 1.6);
+                const nextFrac = ease(this.elapsed / 1.6);
+                pos.y += 80 * (nextFrac - prevFrac);
+                const climbArc = Math.sin(Math.min(1, this.elapsed / 1.6) * Math.PI);
+                g.pitch = THREE.MathUtils.lerp(g.pitch, 0.1 + 0.48 * climbArc, Math.min(1, step * 8));
+            }
             this.active = Math.max(0, this.active - dt);
             this.effect.show(this.id, this.elapsed, this.active);
         }
@@ -396,28 +423,23 @@ class AbilityEffect {
         return { root, plates, iceMat, rimMat, crackMat };
     }
 
-    // 2 · Yıldırım: Sıçramanın başlangıcı ile bitişini bağlayan çatallı şimşek ve kısa ardıl görüntüler
+    // 2 · Yıldırım: Sıçramanın başlangıcı ile bitişini bağlayan çatallı şimşek, şok halkaları ve kanat ucu elektrik izleri
     buildYildirim(root) {
         const g = ultGeometries();
-        const trunkMat = this.additiveMat(0xfff6b8, 0.95);
-        const forkMat = this.additiveMat(0x9f7dff, 0.82);
-        const ghostMat = this.additiveMat(0xffdc51, 0.48, true);
-        const trunk = Array.from({ length: 14 }, () => Rig.mesh(root, g.beam, trunkMat));
-        const forks = Array.from({ length: 12 }, () => Rig.mesh(root, g.beam, forkMat));
-        const ghosts = Array.from({ length: 4 }, () => {
-            const fig = Rig.node(root);
-            const body = Rig.mesh(fig, g.tongue, ghostMat);
-            body.rotation.y = Math.PI;
-            body.scale.set(1.6, 1.1, 6.2);
-            for (const s of [-1, 1]) {
-                const wing = Rig.mesh(fig, g.plate, ghostMat);
-                wing.rotation.set(Math.PI / 2, 0.25 * s, -0.18 * s);
-                wing.position.set(s * 4.4, 0.3, -0.8);
-                wing.scale.set(1.85, 0.38, 0.7);
-            }
-            return fig;
-        });
-        return { root, trunk, forks, ghosts, trunkMat, forkMat, ghostMat };
+        const coreMat = this.additiveMat(0xffffff, 0.96);
+        const arcMat = this.additiveMat(0x88b4ff, 0.88);
+        const forkMat = this.additiveMat(0xb996ff, 0.78);
+        const shockMat = this.additiveMat(0xffea8a, 0.72, true);
+        const trunkCore = Array.from({ length: 18 }, () => Rig.mesh(root, g.beam, coreMat));
+        const trunkArc = Array.from({ length: 18 }, () => Rig.mesh(root, g.beam, arcMat));
+        const forks = Array.from({ length: 14 }, () => Rig.mesh(root, g.beam, forkMat));
+        const shockRings = [
+            Rig.mesh(root, g.hoop, shockMat),
+            Rig.mesh(root, g.hoop, arcMat),
+            Rig.mesh(root, g.hoop, shockMat),
+        ];
+        const sparks = Array.from({ length: 18 }, () => Rig.mesh(root, g.orb, coreMat));
+        return { root, trunkCore, trunkArc, forks, shockRings, sparks, coreMat, arcMat, forkMat, shockMat };
     }
 
     // 3 · Filiz: Kanat köklerinden çıkan sarmaşıklar ve iyileşme boyunca açılan yapraklar
@@ -530,21 +552,22 @@ class AbilityEffect {
         return { root, dorsal, lances, dorsalMat, lanceMat, wakeMat };
     }
 
-    // 9 · Ayaz: Aşağıda kalan hilal ve yükseldikçe dağılan yıldız izi
+    // 9 · Ayaz: Aşağıda kalan hilal, yükseliş sarmalı ve yükseldikçe dağılan yıldız izi
     buildAyaz(root) {
         const g = ultGeometries();
         const moonMat = this.additiveMat(0xe8d6ff, 0.9, true);
-        const haloMat = this.additiveMat(0x9f8cff, 0.48);
+        const haloMat = this.additiveMat(0x9f8cff, 0.52);
         const starMat = this.additiveMat(0xfff8e7, 0.92, true);
         const moonGroup = Rig.node(root);
         const crescent = Rig.mesh(moonGroup, g.crescent, moonMat);
         const halo = Rig.mesh(moonGroup, g.hoop, haloMat);
         halo.rotation.x = Math.PI / 2;
+        const spiral = Array.from({ length: 16 }, () => Rig.mesh(root, g.beam, haloMat));
         const stars = Array.from({ length: 28 }, (_, i) => ({
             mesh: Rig.mesh(root, g.star, starMat),
             seed: i,
         }));
-        return { root, moonGroup, crescent, halo, stars, moonMat, haloMat, starMat };
+        return { root, moonGroup, crescent, halo, spiral, stars, moonMat, haloMat, starMat };
     }
 
     resetAnchor(id) {
@@ -552,6 +575,12 @@ class AbilityEffect {
         this.castPos.copy(this.parent.position);
         this.castQuat.copy(this.parent.quaternion);
         this.castForward.set(0, 0, -1).applyQuaternion(this.castQuat).normalize();
+        const mount = this.parent.userData?.dragon;
+        if (mount) {
+            if (id === 2 && !(mount.dashTime > 0)) mount.triggerDash(32, 0.46);
+            if (id === 4 && !(mount.dashTime > 0)) mount.triggerDash(14, 0.34);
+            if (id === 9 && !(mount.leapTime > 0)) mount.triggerLeap(1.6);
+        }
         if (id === 2 && !this.hasJump) {
             this.jumpEnd.copy(this.castPos);
             this.jumpStart.copy(this.castPos).addScaledVector(this.castForward, -160);
@@ -711,57 +740,76 @@ class AbilityEffect {
     }
 
     animateYildirim(v, t, remaining, fade) {
+        const s = this.bodyScale();
+        const rigZ = this.parent.children[0]?.position?.z || 0;
         const start = this.toLocal(this.jumpStart, _ULT_V1).clone();
-        const end = this.toLocal(this.jumpEnd, _ULT_V2).clone();
+        // Connect the high-voltage lightning corridor directly onto the streaking dragon body.
+        const end = new THREE.Vector3(0, 0.35 * s, rigZ * s);
         const span = _ULT_V3.subVectors(end, start).clone();
-        const stepSeed = Math.floor(t * 34);
+        const stepSeed = Math.floor(t * 42);
         const hash = (n) => Math.sin(n * 127.1 + stepSeed * 31.7);
 
-        v.trunkMat.opacity = 0.95 * fade;
-        v.forkMat.opacity = 0.82 * fade;
+        const flash = 0.78 + 0.22 * Math.sin(t * 90);
+        v.coreMat.opacity = 0.95 * fade * flash;
+        v.arcMat.opacity = 0.85 * fade;
+        v.forkMat.opacity = 0.74 * fade;
+        v.shockMat.opacity = 0.7 * Math.max(0, 1 - t / 0.65);
 
-        const nodes = [start];
-        const count = v.trunk.length;
+        const nodesA = [start],
+            nodesB = [start];
+        const count = v.trunkCore.length;
         for (let i = 1; i < count; i++) {
             const f = i / count;
             const env = Math.sin(f * Math.PI);
-            const pt = start.clone().addScaledVector(span, f);
-            pt.x += hash(i * 3) * 5.4 * env;
-            pt.y += hash(i * 3 + 1) * 4.2 * env;
-            pt.z += hash(i * 3 + 2) * 2.1 * env;
-            nodes.push(pt);
+            const ptA = start.clone().addScaledVector(span, f);
+            ptA.x += hash(i * 3) * 3.8 * env;
+            ptA.y += hash(i * 3 + 1) * 2.9 * env;
+            nodesA.push(ptA);
+
+            const ptB = start.clone().addScaledVector(span, f);
+            ptB.x += hash(i * 5 + 17) * 5.2 * env;
+            ptB.y += hash(i * 5 + 19) * 3.8 * env;
+            nodesB.push(ptB);
         }
-        nodes.push(end);
+        nodesA.push(end);
+        nodesB.push(end);
 
         for (let i = 0; i < count; i++) {
-            this.orientSegment(v.trunk[i], nodes[i], nodes[i + 1], (1.35 - 0.45 * (i / count)) * (0.8 + 0.35 * Math.abs(hash(i))));
+            this.orientSegment(v.trunkCore[i], nodesA[i], nodesA[i + 1], 0.32 + 0.14 * Math.abs(hash(i)));
+            this.orientSegment(v.trunkArc[i], nodesB[i], nodesB[i + 1], 0.22 + 0.12 * Math.abs(hash(i + 9)));
         }
 
         for (let k = 0; k < v.forks.length; k++) {
-            const anchor = nodes[1 + ((k * 2 + 1) % (count - 1))];
-            const reach = 9 + (k % 3) * 6.5;
-            const tip = anchor.clone().add(
-                _ULT_V3.set(
-                    hash(k * 7 + 5) * reach,
-                    (hash(k * 7 + 9) - 0.25) * reach * 0.8,
-                    hash(k * 7 + 13) * reach,
-                ),
-            );
-            this.orientSegment(v.forks[k], anchor, tip, 0.62);
+            const anchor = nodesA[1 + ((k * 3 + 1) % (count - 1))];
+            const reach = 5.5 + (k % 4) * 4.2;
+            const tip = anchor
+                .clone()
+                .add(_ULT_V3.set(hash(k * 7 + 5) * reach, (hash(k * 7 + 9) - 0.15) * reach * 0.75, hash(k * 7 + 13) * reach * 0.6));
+            this.orientSegment(v.forks[k], anchor, tip, 0.16);
         }
 
-        // Short electric afterimages along the blink corridor.
+        // Sonic boom Mach rings at departure, mid-corridor, and wing-brake arrival flare.
         const localQuat = this.parent.quaternion.clone().invert().multiply(this.castQuat);
-        v.ghosts.forEach((fig, idx) => {
-            const frac = 0.18 + idx * 0.22;
-            const life = THREE.MathUtils.clamp(1 - (t - idx * 0.06) / 0.58, 0, 1);
-            fig.visible = life > 0.02;
-            if (!fig.visible) return;
-            fig.position.copy(start).addScaledVector(span, frac);
-            fig.quaternion.copy(localQuat);
-            fig.scale.setScalar((0.82 + idx * 0.08) * this.bodyScale());
+        const fracs = [0.04, 0.52, 0.96];
+        v.shockRings.forEach((ring, idx) => {
+            const delay = idx * 0.08;
+            const age = Math.max(0, t - delay);
+            ring.visible = age > 0 && age < 0.55;
+            if (!ring.visible) return;
+            ring.position.copy(start).addScaledVector(span, fracs[idx]);
+            ring.quaternion.copy(localQuat);
+            ring.scale.setScalar((1.6 + age * (idx === 2 ? 22 : 15)) * Math.max(0.8, s));
         });
-        v.ghostMat.opacity = 0.44 * Math.max(0, 1 - t / 0.72);
+
+        // Wingtip & wake plasma sparks trailing off the dragon during the lunge.
+        v.sparks.forEach((sp, i) => {
+            const side = i % 2 ? 1 : -1;
+            const trail = ((i / v.sparks.length) + t * 2.8) % 1;
+            sp.position.copy(end).addScaledVector(span, -trail * 0.35);
+            sp.position.x += side * (3.2 * s + Math.sin(t * 28 + i) * 1.4);
+            sp.position.y += Math.cos(t * 24 + i * 2) * 1.2;
+            sp.scale.set(0.16 * s, 0.16 * s, (0.9 + 1.8 * (1 - trail)) * s);
+        });
     }
 
     animateFiliz(v, t, remaining, s, fade) {
@@ -1051,17 +1099,33 @@ class AbilityEffect {
     }
 
     animateAyaz(v, t, remaining, s, fade) {
-        // The silver crescent remains anchored below at the leap origin while a star trail disperses upward.
+        // The silver crescent remains anchored below at the leap origin while a moonbeam helix & star trail follow the climb.
         const originLocal = this.toLocal(this.castPos, _ULT_V1).clone();
         v.moonGroup.position.copy(originLocal);
         v.moonGroup.position.y -= 1.2 * s;
         v.moonGroup.rotation.y = t * 0.85;
         const moonScale = (0.65 + 0.55 * Math.min(1, t / 0.28)) * Math.max(0.9, s);
         v.crescent.scale.setScalar(moonScale);
-        v.halo.scale.setScalar(moonScale * (7.2 + t * 2.4));
+        v.halo.scale.setScalar(moonScale * (7.2 + t * 4.2));
         v.moonMat.opacity = 0.92 * fade;
-        v.haloMat.opacity = 0.48 * fade;
+        v.haloMat.opacity = 0.52 * fade;
         v.starMat.opacity = 0.92 * fade;
+
+        // Helical ascending moonbeam slipstream connecting the crescent moon below to the leaping dragon.
+        let prev = null;
+        const segCount = v.spiral.length;
+        for (let j = 0; j <= segCount; j++) {
+            const u = j / segCount;
+            const a = u * 7.2 - t * 6.5;
+            const rad = (5.4 * (1 - u * 0.68) + 0.8) * Math.max(0.85, s);
+            const pt = new THREE.Vector3(
+                originLocal.x * (1 - u) + Math.cos(a) * rad,
+                originLocal.y * (1 - u) + 0.3 * s * u,
+                originLocal.z * (1 - u) + Math.sin(a) * rad,
+            );
+            if (prev) this.orientSegment(v.spiral[j - 1], prev, pt, (0.36 - 0.16 * u) * Math.max(0.8, s));
+            prev = pt;
+        }
 
         const climb = Math.max(4, -originLocal.y);
         v.stars.forEach(({ mesh, seed }) => {
