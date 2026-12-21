@@ -1,0 +1,187 @@
+// The sky and the sea use the same solar direction and horizon radiance.
+class Weather {
+    constructor(game) {
+        this.game = game;
+        const { scene, terrain } = game;
+        this.sea = terrain.seaLevel;
+        this.clock = 0;
+        this.phase = 0.03;
+        this.mode = document.getElementById('light');
+        this.mirror = new THREE.PerspectiveCamera();
+        this.reflection = new THREE.WebGLRenderTarget(innerWidth < 760 ? 320 : 640, 360);
+        this.clip = [new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.sea + 0.1)];
+        const common = (this.uniforms = {
+            sun: { value: new THREE.Vector3() },
+            haze: { value: new THREE.Color() },
+            zenith: { value: new THREE.Color() },
+            lightTint: { value: new THREE.Color() },
+            time: { value: 0 },
+            daylight: { value: 1 },
+        });
+        const noise = `
+            float hash(vec2 p) {
+                vec3 q=fract(p.xyx*vec3(.1031,.11369,.13787));
+                q+=dot(q,q.yzx+19.19);
+                return fract((q.x+q.y)*q.z);
+            }
+            float noise2(vec2 p) {
+                vec2 i=floor(p),f=fract(p);
+                f=f*f*(3.-2.*f);
+                return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+                           mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
+            }
+            float field(vec2 p) {
+                float v=0.;
+                for(int i=0;i<5;i++) {
+                    v+=noise2(p)*(.51/exp2(float(i)));
+                    p=mat2(1.67,1.17,-1.17,1.67)*p;
+                }
+                return v;
+            }`;
+        const skyMat = new THREE.ShaderMaterial({
+            uniforms: common,
+            side: THREE.BackSide,
+            depthWrite: false,
+            vertexShader: `varying vec3 ray;
+                void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+            fragmentShader: `varying vec3 ray;
+                uniform vec3 sun,haze,zenith,lightTint;
+                uniform float time,daylight;
+                ${noise}
+                void main(){
+                    vec3 d=normalize(ray);
+                    float y=max(.0,d.y), a=distance(d,sun);
+                    vec3 col=mix(haze,zenith,1.-exp(-y*3.4));
+                    col+=lightTint*(.46*exp(-a*3.)+1.02*exp(-a*21.));
+                    float disc=1.-smoothstep(.031,.033,a);
+                    col=mix(col,vec3(1.,.98,.81),disc);
+                    vec2 p=d.xz/(y+.085)*vec2(1.45,2.7)+vec2(time*.013,0.);
+                    float density=field(p);
+                    float cloud=smoothstep(.46,.72,density)*smoothstep(.022,.18,y);
+                    vec3 vapor=mix(zenith*.72,haze*1.09,(1.-density)*1.8);
+                    vapor+=lightTint*(.15+.72*exp(-a*3.))*(1.-smoothstep(.53,.73,density));
+                    col=mix(col,vapor,cloud*.83);
+                    float star=hash(floor(d.xz/(y+.26)*470.));
+                    col+=smoothstep(.9984,1.,star)*(1.-daylight)*smoothstep(.1,.5,y);
+                    float moon=distance(d,normalize(vec3(-.21,.32,-1.)));
+                    col+=vec3(.69,.8,.95)*(1.-daylight)*(1.-smoothstep(.021,.023,moon));
+                    gl_FragColor=vec4(col,1.);
+                }`,
+        });
+        this.sky = new THREE.Mesh(new THREE.SphereGeometry(5300, 36, 18), skyMat);
+        this.sky.renderOrder = -5;
+        scene.add(this.sky);
+        const seaMat = new THREE.ShaderMaterial({
+            uniforms: {
+                ...common,
+                reflection: { value: this.reflection.texture },
+                mirrorVP: { value: new THREE.Matrix4() },
+            },
+            vertexShader: `uniform mat4 mirrorVP; varying vec4 uvMirror; varying vec3 world;
+                void main(){
+                    vec4 w=modelMatrix*vec4(position,1.);
+                    world=w.xyz;uvMirror=mirrorVP*w;
+                    gl_Position=projectionMatrix*viewMatrix*w;
+                }`,
+            fragmentShader: `uniform sampler2D reflection;
+                uniform vec3 sun,haze,lightTint;
+                uniform float daylight,time;
+                varying vec4 uvMirror;varying vec3 world;
+                ${noise}
+                void main(){
+                    vec3 v=normalize(cameraPosition-world);
+                    float dist=length(cameraPosition-world);
+                    vec2 p=world.xz*vec2(.087,.18);
+                    vec2 ripple=vec2(field(p+time*.29),field(p.yx*1.9-time*.43))-.5;
+                    ripple+=.16*sin(p.yx+time*.84);
+                    vec3 n=normalize(vec3(ripple.x*.34,1.,ripple.y*.31));
+                    vec2 q=uvMirror.xy/uvMirror.w*.5+.5;
+                    vec3 reflected=texture2D(reflection,clamp(q+ripple*vec2(.017,.044),.002,.998)).rgb;
+                    float fresnel=.26+.73*pow(1.-clamp(dot(v,n),0.,1.),3.);
+                    vec3 deep=mix(vec3(.018,.065,.12),vec3(.035,.36,.37),daylight);
+                    vec3 color=mix(deep,reflected,fresnel);
+                    float spec=max(0.,dot(reflect(-v,n),sun));
+                    color+=lightTint*(pow(spec,95.)*.54+pow(spec,840.)*1.9);
+                    float moon=max(0.,dot(reflect(-v,n),normalize(vec3(-.21,.32,-1.))));
+                    color+=(1.-daylight)*vec3(.32,.59,.93)*pow(moon,238.);
+                    gl_FragColor=vec4(mix(color,haze,smoothstep(510.,1540.,dist)),1.);
+                }`,
+        });
+        this.water = new THREE.Mesh(new THREE.PlaneGeometry(8100, 8100), seaMat);
+        this.water.rotation.x = -Math.PI / 2;
+        scene.add(this.water);
+        this.meadow = launchMeadow(scene, terrain.getHeight(0, 0), common.time);
+        this.frame = 0;
+        this.update(0);
+    }
+    update(dt) {
+        const { scene, dragon, sunLight, hemi, studioLight, terrain } = this.game,
+            u = this.uniforms;
+        this.clock += dt;
+        u.time.value = this.clock;
+        const presets = { dawn: 0.024, noon: 0.25, dusk: 0.484, night: 0.75 };
+        if (this.mode.value === 'auto') this.phase = (this.phase + dt / 320) % 1;
+        else this.phase = presets[this.mode.value];
+        const angle = this.phase * 2 * Math.PI,
+            h = Math.sin(angle),
+            tilt = Math.cos(angle);
+        const day = THREE.MathUtils.smoothstep(h, -0.22, 0.12);
+        const gold = 1 - THREE.MathUtils.smoothstep(h, 0.04, 0.63);
+        u.daylight.value = day;
+        u.sun.value.set(-0.27 * tilt, h, -0.97 * tilt).normalize();
+        u.zenith.value
+            .setHex(0x071127)
+            .lerp(new THREE.Color(0x2873af).lerp(new THREE.Color(tilt > 0 ? 0x6478ac : 0x674780), gold), day);
+        u.haze.value
+            .setHex(0x243851)
+            .lerp(new THREE.Color(0xbce4f1).lerp(new THREE.Color(tilt > 0 ? 0xffc490 : 0xff9461), gold), day);
+        u.lightTint.value.setRGB(1, 0.95 - 0.47 * gold, 0.86 - 0.68 * gold).multiplyScalar(day);
+        scene.fog.color.copy(u.haze.value);
+        scene.fog.density = 0.00128 + (1 - day) * 0.00038;
+        hemi.color.copy(u.zenith.value).lerp(new THREE.Color(0xffeee1), 0.53 * day);
+        hemi.intensity = 0.68 + day * 0.63;
+        const pos = dragon.group.position;
+        this.meadow.visible =
+            Math.hypot(pos.x, pos.z) < 145 && terrain.craters.every((c) => Math.hypot(c.x, c.z) > 22 + c.radius);
+        sunLight.color.setHex(0xc7dbff).lerp(new THREE.Color(0xfff6db).lerp(new THREE.Color(0xffac64), gold), day);
+        sunLight.intensity = 0.42 + day * 1.68;
+        sunLight.position.copy(pos).addScaledVector(u.sun.value, 440);
+        sunLight.position.y = pos.y + Math.max(105, h * 460);
+        sunLight.target.position.copy(pos);
+        studioLight.intensity = this.game.isMenuStudio ? 2.28 : 0.51;
+        studioLight.position.copy(pos).lerp(this.game.camera.position, 0.42);
+        studioLight.position.y += 5;
+    }
+    render() {
+        const { camera, scene, renderer } = this.game;
+        const p = camera.position,
+            cam = this.mirror;
+        this.water.position.set(p.x, this.sea, p.z);
+        if (this.frame++ % 2 === 0 && p.y > this.sea) {
+            // Reflect the camera across the water plane. Clip submerged terrain.
+            cam.position.set(p.x, 2 * this.sea - p.y, p.z);
+            const dir = camera.getWorldDirection(new THREE.Vector3());
+            dir.y *= -1;
+            cam.up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+            cam.up.y *= -1;
+            cam.lookAt(dir.add(cam.position));
+            cam.projectionMatrix.copy(camera.projectionMatrix);
+            cam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+            cam.updateMatrixWorld();
+            this.water.material.uniforms.mirrorVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+            this.sky.position.copy(cam.position);
+            this.water.visible = false;
+            const shadow = renderer.shadowMap.autoUpdate;
+            renderer.shadowMap.autoUpdate = false;
+            renderer.clippingPlanes = this.clip;
+            renderer.setRenderTarget(this.reflection);
+            renderer.render(scene, cam);
+            renderer.setRenderTarget(null);
+            renderer.clippingPlanes = [];
+            renderer.shadowMap.autoUpdate = shadow;
+            this.water.visible = true;
+        }
+        this.sky.position.copy(p);
+        renderer.render(scene, camera);
+    }
+}

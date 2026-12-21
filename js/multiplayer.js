@@ -478,6 +478,9 @@ class MultiplayerManager {
             name: this.game.riderName || "Süvari",
             gender: this.game.riderGender || "male",
             colors: {
+                type: this.game.dragonColors.type,
+                ultimate: this.game.ultimate.active,
+                elapsed: this.game.ultimate.elapsed,
                 scale: this.game.dragonColors.scale,
                 wing: this.game.dragonColors.wing,
                 eye: this.game.dragonColors.eye,
@@ -573,6 +576,9 @@ class MultiplayerManager {
             name: this.game.riderName || "Süvari",
             gender: this.game.riderGender || "male",
             colors: {
+                type: this.game.dragonColors.type,
+                ultimate: this.game.ultimate.active,
+                elapsed: this.game.ultimate.elapsed,
                 scale: this.game.dragonColors.scale,
                 wing: this.game.dragonColors.wing,
                 eye: this.game.dragonColors.eye,
@@ -598,6 +604,8 @@ class MultiplayerManager {
     }
 
     handleIncomingPacket(data, fromConn, viaHttp) {
+        if(!data || data.senderId===this.localId) return;
+        if(!this.game.isPlaying && data.type!=='peer_list') return;
         if (data.type === 'peer_list' && Array.isArray(data.peers)) {
             // Mesh: hostun bildirdiği diğer eşlere doğrudan bağlan
             // (host relay'e bağımlı kalmamak için)
@@ -629,20 +637,6 @@ class MultiplayerManager {
                 const dir = new THREE.Vector3(data.dir[0], data.dir[1], data.dir[2]);
                 this.game.shootFireball(origin, dir, data.speed, data.senderId, data.shooterName, data.color, false);
                 if (window.soundSystem) window.soundSystem.playFireballLaunch();
-            }
-            return;
-        }
-
-        if (data.type === 'damage_player') {
-            if (data.targetId === this.localId) {
-                if (this.game && this.game.takeDamage) {
-                    this.game.takeDamage(data.damage, data.attackerName, data.attackerId);
-                }
-            } else {
-                const remote = this.remotePlayers.get(data.targetId);
-                if (remote && remote.dragon) {
-                    remote.dragon.flashHit();
-                }
             }
             return;
         }
@@ -692,6 +686,7 @@ class MultiplayerManager {
             // Update custom colors if changed
             if (data.colors && remote.dragon && remote.rider) {
                 remote.dragon.setCustomization({
+                    type: data.colors.type,
                     scale: data.colors.scale,
                     wing: data.colors.wing,
                     eye: data.colors.eye
@@ -701,6 +696,13 @@ class MultiplayerManager {
                     capeColor: data.colors.cape
                 });
             }
+
+            const remaining=data.colors?.ultimate;
+            if(Number.isFinite(remaining)&&remaining>0&&Number.isFinite(data.colors.elapsed)) {
+                remote.effect ??= new AbilityEffect(remote.dragon.group);
+                remote.remaining=Math.min(remaining,8);
+                remote.elapsed=data.colors.elapsed;
+            } else if(remote.effect) remote.remaining=0;
 
             // Update transform
             remote.targetPos.set(data.x, data.y, data.z);
@@ -762,7 +764,7 @@ class MultiplayerManager {
     }
 
     createRemotePlayer(id, name, gender, colors = null, isAI = false) {
-        const dragon = new Dragon();
+        const dragon = new Dragon(colors?.type);
         if (this.game) dragon.terrain = this.game.terrain;
         const rider = new Rider({ name: name, gender: gender });
 
@@ -808,6 +810,7 @@ class MultiplayerManager {
         for (const [id, remote] of this.remotePlayers.entries()) {
             if (!remote.isAI && now - remote.lastSeen > 12000) {
                 this.game.scene.remove(remote.dragon.group);
+                Rig.dispose(remote.dragon.group);
                 this.remotePlayers.delete(id);
                 continue;
             }
@@ -815,9 +818,15 @@ class MultiplayerManager {
             remote.dragon.group.position.lerp(remote.targetPos, delta * 7.0);
             remote.dragon.group.quaternion.slerp(remote.targetQuat, delta * 6.5);
 
+            if(remote.effect) {
+                remote.remaining=Math.max(0,remote.remaining-delta);
+                remote.elapsed+=delta;
+                remote.effect.show(remote.dragon.breed.id,remote.elapsed,remote.remaining);
+            }
             const speedRatio = (remote.speed - 25) / 100;
             _MP_EULER.setFromQuaternion(remote.dragon.group.quaternion, 'YXZ');
             const euler = _MP_EULER;
+            if(Number.isFinite(remote.flapPhase)) remote.dragon.flapPhase=remote.flapPhase;
             remote.dragon.update(delta, speedRatio, remote.isBoosting, euler.z, euler.x, false, 0, remote.locomotionMode || 'flying', remote.walkSpeed || 0, this.game ? this.game.terrain : null);
 
             // Trigger landing dust shockwave if remote player just landed
@@ -827,10 +836,6 @@ class MultiplayerManager {
                 }
             }
             remote.prevLocomotionMode = remote.locomotionMode;
-
-            if (remote.rider) {
-                remote.rider.update(delta, speedRatio, Math.sin(remote.dragon.flapPhase), euler.x, euler.z, remote.locomotionMode === 'ground' ? 1 : 0);
-            }
 
             if (remote.isFiring && this.game && this.game.emitFireParticle) {
                 const mouthPos = remote.dragon.getMouthWorldPosition();

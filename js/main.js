@@ -54,10 +54,11 @@ class Game {
         this.SCORE_API = 'api/scores.php';
         this._nameConfirmed = false;
 
+        this.dragonColors.type=0;
         this.hasProfile = this.loadProfile(); // localStorage: isim + cinsiyet + renkler
 
         // Menu Studio 3D Orbiting State
-        this.menuYaw = 2.16;
+        this.menuYaw = -.084;
         this.previewZoom = 1;
         this.route = new FlightRoute();
         const spin = document.getElementById('spin');
@@ -67,7 +68,7 @@ class Game {
         };
         document.getElementById('near').onclick = () => this.previewZoom = Math.max(0.55, this.previewZoom - 0.15);
         document.getElementById('far').onclick = () => this.previewZoom = Math.min(1.6, this.previewZoom + 0.15);
-        this.menuPitch = 0.22;
+        this.menuPitch = .101;
         this.isDraggingMenu = false;
         this.lastPointer = { x: 0, y: 0 };
 
@@ -106,6 +107,8 @@ class Game {
         this.initThree();
         this.initLights();
         this.initEntities();
+        this.weather=new Weather(this);
+        this.ultimate=new Ultimate(this);
         this.initCombatAndParticles();
         this.initLandingDust();
         this.prewarmShaders();
@@ -116,7 +119,6 @@ class Game {
 
         // Initialize Multiplayer Unified Realm Engine
         this.multiplayer = new MultiplayerManager(this);
-
 
         // Compass Canvas
         this.compassCanvas = document.getElementById('compass-canvas');
@@ -161,75 +163,32 @@ class Game {
     }
 
     initLights() {
-        const hemiLight = new THREE.HemisphereLight(0xffecd2, 0x4a3220, 0.75);
-        this.scene.add(hemiLight);
-
-        this.sunLight = new THREE.DirectionalLight(0xfff0d0, 1.4);
-        this.sunLight.position.set(600, 850, -500);
-        this.sunLight.castShadow = true;
-        this.sunLight.shadow.mapSize.width = 1024;
-        this.sunLight.shadow.mapSize.height = 1024;
-        const d = 320;
-        this.sunLight.shadow.camera.left = -d;
-        this.sunLight.shadow.camera.right = d;
-        this.sunLight.shadow.camera.top = d;
-        this.sunLight.shadow.camera.bottom = -d;
-        this.sunLight.shadow.camera.far = 2500;
-        this.scene.add(this.sunLight);
-        this.scene.add(this.sunLight.target);
-
-        // Menu Spotlight to showcase dragon in studio
-        this.studioLight = new THREE.PointLight(0xffedd5, 1.2, 35);
-        this.studioLight.position.set(0, 8, 8);
-        this.scene.add(this.studioLight);
-
-        this.sky = new THREE.Mesh(new THREE.SphereGeometry(5800, 32, 16),
-            new THREE.ShaderMaterial({
-                side: THREE.BackSide, depthWrite: false,
-                vertexShader: `
-                    varying vec3 ray;
-                    void main() {
-                        ray = position;
-                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
-                    }`,
-                fragmentShader: `
-                    varying vec3 ray;
-                    void main() {
-                        vec3 dir = normalize(ray);
-                        vec3 horizon = vec3(.96,.72,.51);
-                        vec3 blue = vec3(.25,.54,.63);
-                        vec3 sky = mix(horizon,blue,smoothstep(-.04,.42,dir.y));
-                        float glow = max(0.,dot(dir,normalize(vec3(-.35,.17,.92))));
-                        sky += vec3(.3,.21,.12)*pow(glow,22.);
-                        sky += vec3(.25)*smoothstep(.9978,.9982,glow);
-                        gl_FragColor = vec4(sky,1.);
-                    }`
-            }));
-        this.sky.renderOrder = -10;
-        this.scene.add(this.sky);
+        this.hemi=new THREE.HemisphereLight(0xffefd9,0x92899e,1);
+        this.sunLight=new THREE.DirectionalLight(0xffeed5,2);
+        this.sunLight.castShadow=true;
+        this.sunLight.shadow.mapSize.set(1024,1024);
+        Object.assign(this.sunLight.shadow.camera,{left:-38,right:38,top:38,bottom:-38,far:1600});
+        this.sunLight.shadow.camera.updateProjectionMatrix();
+        this.sunLight.shadow.normalBias=.038;
+        this.studioLight=new THREE.PointLight(0xffedda,1.6,32);
+        this.scene.add(this.hemi,this.sunLight,this.sunLight.target,this.studioLight);
     }
 
     initEntities() {
         this.terrain = new TerrainManager(this.scene);
 
         // Dragon Model
-        this.dragon = new Dragon();
+        this.dragon = new Dragon(this.dragonColors.type);
         this.dragon.terrain = this.terrain;
 
-        // "başlangıçta en yüksekteki dağda bşalayalım"
-        const peak = this.terrain.getHighestPeak();
+        // The launch ledge overlooks the inlet.
+        const peak = this.terrain.getLaunchPoint();
         const startGround = this.terrain.getHeight(peak.x, peak.z);
 
-        // Start perched in majestic stance atop the highest alpine peak
         this.locomotionMode = 'ground';
         this.dragon.group.position.set(peak.x, startGround + 2.1, peak.z);
-        this.yaw = 0.85; // Facing towards the sweeping open valleys and ocean
+        this.yaw = 0; // Facing towards the sweeping open valleys and ocean
         this.scene.add(this.dragon.group);
-
-        // Orient initial sun light and target
-        this.sunLight.position.set(peak.x + 400, startGround + 550, peak.z - 350);
-        this.sunLight.target.position.copy(this.dragon.group.position);
-        this.sunLight.target.updateMatrixWorld();
 
         // Mount rider
         this.rider = new Rider({ name: this.riderName, gender: this.riderGender });
@@ -238,8 +197,8 @@ class Game {
         // Apply initial colors
         this.applyCustomization();
 
-        // Generate immediate terrain chunks around the highest peak (yükleme ekranında tam inşa)
         this.terrain.warmup(peak.x, peak.z);
+        this.terrain.rings.forEach(r=>r.mesh.visible=false);
 
         this.cameraTarget = new THREE.Vector3(peak.x, startGround + 3, peak.z);
         this.camOffset = new THREE.Vector3(0, 5.2, 16.5);
@@ -272,6 +231,7 @@ class Game {
         if (p.gender === 'male' || p.gender === 'female') this.riderGender = p.gender;
         const num = (v, fallback) => (typeof v === 'number' && isFinite(v)) ? v : fallback;
         if (p.dragon) {
+            if(Number.isInteger(p.dragon.type) && BREEDS[p.dragon.type]) this.dragonColors.type=p.dragon.type;
             this.dragonColors.scale = num(p.dragon.scale, this.dragonColors.scale);
             this.dragonColors.wing = num(p.dragon.wing, this.dragonColors.wing);
             this.dragonColors.eye = num(p.dragon.eye, this.dragonColors.eye);
@@ -312,7 +272,7 @@ class Game {
         this.score = Math.max(0, this.score + points);
         const el = document.getElementById('score-val');
         if (el) el.textContent = this.score;
-        this.showNotification(`+${points} ${label} (Toplam: ${this.score})`, '#ffd700');
+        this.showNotification(`+${points} · ${label}`, '#ffd700');
         this.updateBoardLive();
         // Sunucudaki data/scores.jsonl dosyasına ANLIK yaz (her olayda bir satır)
         if (event) this.reportScore(event);
@@ -1047,30 +1007,6 @@ class Game {
         p.mesh.material.opacity = p.initialOpacity;
     }
 
-    emitWingDragDust(contactPos, walkSpeed) {
-        const p = this.getFreeDustParticle();
-        if (!p) return;
-
-        p.mesh.position.set(
-            contactPos.x + (Math.random() - 0.5) * 0.6,
-            contactPos.y + 0.15,
-            contactPos.z + (Math.random() - 0.5) * 0.6
-        );
-        p.mesh.visible = true;
-        p.life = 0;
-        p.maxLife = 0.45 + Math.random() * 0.25;
-        p.velocity.set(
-            (Math.random() - 0.5) * 2.0,
-            0.5 + Math.random() * 1.2,
-            (Math.random() - 0.5) * 2.0
-        );
-        p.initialScale = 0.38;
-        p.targetScale = 1.4 + Math.random() * 0.6;
-        p.initialOpacity = 0.35;
-        p.mesh.scale.setScalar(p.initialScale);
-        p.mesh.material.opacity = p.initialOpacity;
-    }
-
     emitWingDownwashDust(groundPos, proximity) {
         const p = this.getFreeDustParticle();
         if (!p) return;
@@ -1161,7 +1097,7 @@ class Game {
     }
 
     takeDamage(damage, attackerName, attackerId) {
-        if (this.isKnockedDown) return;
+        if (this.isKnockedDown || this.ultimate.running(1)) return;
 
         this.health = Math.max(0, this.health - damage);
         if (this.dragon) this.dragon.flashHit();
@@ -1326,15 +1262,6 @@ class Game {
                         fb.active = false;
                         fb.group.visible = false;
                         remote.dragon.flashHit();
-                        this.showNotification(`${remote.name} vuruldu! (-25 Hasar)`, "#ffd700");
-
-                        this.multiplayer.broadcastPacket({
-                            type: 'damage_player',
-                            targetId: remote.id,
-                            damage: 25,
-                            attackerName: this.riderName,
-                            attackerId: this.multiplayer.localId
-                        });
 
                         if (remote.isAI) {
                             remote.health = Math.max(0, (remote.health || 100) - 25);
@@ -1507,6 +1434,7 @@ class Game {
             }
             this.keys[e.code] = true;
 
+            if (e.code === 'KeyQ') this.ultimate.cast();
             if (e.code === 'KeyP') {
                 this.togglePause();
             }
@@ -1713,7 +1641,7 @@ class Game {
             const dx = e.clientX - this.lastPointer.x;
             const dy = e.clientY - this.lastPointer.y;
             this.menuYaw += dx * 0.008;
-            this.menuPitch = Math.max(-0.4, Math.min(0.6, this.menuPitch + dy * 0.006));
+            this.menuPitch = Math.max(-0.06, Math.min(0.6, this.menuPitch + dy * 0.006));
             this.lastPointer = { x: e.clientX, y: e.clientY };
         });
 
@@ -1803,6 +1731,30 @@ class Game {
         markSwatch('rider-armor-palette', this.riderColors.armor);
         markSwatch('rider-cape-palette', this.riderColors.cape);
 
+        const select=document.getElementById('breed');
+        const describe=()=>{
+            const b=BREEDS[Number(select.value)];
+            document.getElementById('skill').textContent=b.ultimate;
+            document.getElementById('effect').textContent=b.description;
+            this.ultimate.paint();
+        };
+        for(const b of BREEDS) select.add(new Option(b.name,String(b.id)));
+        select.value=String(this.dragonColors.type);
+        describe();
+        select.onchange=()=>{
+            const {id,scale,wing,eye}=BREEDS[Number(select.value)];
+            this.dragonColors={type:id,scale,wing,eye};
+            this.applyCustomization();
+            for(const channel of ['scale','wing','eye']) markSwatch('dragon-'+channel+'-palette',this.dragonColors[channel]);
+            describe();
+        };
+        const cycle=step=>{
+            select.selectedIndex=(select.selectedIndex+step+BREEDS.length)%BREEDS.length;
+            select.onchange();
+        };
+        document.getElementById('prev').onclick=()=>cycle(-1);
+        document.getElementById('next').onclick=()=>cycle(1);
+
         // Liderlik tablosunu çiz (sunucu toplamlarıyla) + başlangıç ekranındayken 5sn'de tazele
         this.renderBoard();
         if (this._boardTimer) clearInterval(this._boardTimer);
@@ -1830,6 +1782,8 @@ class Game {
                     return;
                 }
 
+                this.terrain.rings.forEach(r=>r.mesh.visible=!r.collected);
+                this.dragon.group.rotation.y=this.yaw;
                 this.camera.clearViewOffset();
                 this.camera.aspect = innerWidth / innerHeight;
                 this.camera.updateProjectionMatrix();
@@ -1858,6 +1812,7 @@ class Game {
                 document.getElementById('hud-rider-gender').textContent = this.riderGender === 'female' ? 'Kadın Süvari' : 'Erkek Süvari';
 
                 this.isPlaying = true;
+                this.rider.nameSprite.visible=false;
                 document.body.classList.add('is-playing');
                 if (this.crosshairEl) this.crosshairEl.classList.remove('hidden');
                 this.showNotification("Havalanmak için boşluğa bas.", "#38bdf8");
@@ -1900,21 +1855,20 @@ class Game {
         }
         const dragonPos = this.dragon.group.position;
         // Position camera orbiting around the dragon in studio
-        const dist = this.previewDistance * this.previewZoom;
+        const dist = this.previewDistance * this.previewZoom * (this.dragon.breed.length>=12 ? 1.1 : 1);
         if (this.rider.nameSprite) this.rider.nameSprite.visible = false;
-        const camX = dragonPos.x + Math.sin(this.menuYaw) * Math.cos(this.menuPitch) * dist;
+        const sunset=this.weather.mode.value==='dusk'?Math.PI:0;
+        const camX = dragonPos.x + Math.sin(this.menuYaw+sunset) * Math.cos(this.menuPitch) * dist;
         const camY = dragonPos.y + Math.sin(this.menuPitch) * dist + 2.5;
-        const camZ = dragonPos.z + Math.cos(this.menuYaw) * Math.cos(this.menuPitch) * dist;
+        const camZ = dragonPos.z + Math.cos(this.menuYaw+sunset) * Math.cos(this.menuPitch) * dist;
 
+        this.dragon.group.rotation.y=-2.32+sunset;
         this.camera.position.set(camX, camY, camZ);
         this.camera.lookAt(dragonPos.x, dragonPos.y + 1.2, dragonPos.z);
 
-        // Dragon subtle breathing animation in studio (in majestic ground stance)
         const time = Date.now() * 0.002;
-        this.dragon.update(delta * 0.4, 0.1, false, Math.sin(time) * 0.05, 0, false, 0, 'ground', 0, this.terrain);
+        this.dragon.update(delta * 0.85, 0.1, false, Math.sin(time) * 0.05, 0, false, 0, 'ground', 0, this.terrain);
 
-        // Keep studio light near dragon atop mountain
-        this.studioLight.position.set(dragonPos.x + 4, dragonPos.y + 8, dragonPos.z + 6);
     }
 
     updatePhysics(delta) {
@@ -1923,6 +1877,7 @@ class Game {
 
         const wantsToShoot = this.keys['KeyE'] || this.isFiring;
         if (wantsToShoot && this.shootCooldown <= 0 && this.stamina >= 10 && !this.isKnockedDown) {
+            this.dragon.roar=1;
             this.shootCooldown = 0.38; // Cadence between fireballs
             this.stamina = Math.max(0, this.stamina - 12);
 
@@ -2053,18 +2008,8 @@ class Game {
             this.checkRingCollection();
             if (window.soundSystem) window.soundSystem.updateWind(0.04);
 
-            // Update dragon in ground quadruped walk mode with wing ground physics & drag
             this.dragon.update(delta, Math.abs(this.walkSpeed) / 30.0, false, this.roll, this.pitch, false, 0, 'ground', this.walkSpeed, this.terrain);
 
-            // Emit dynamic trailing dust where dragon wings drag on the terrain
-            if (this.dragon.wingGroundContacts && this.dragon.wingGroundContacts.length > 0) {
-                for (let c = 0; c < this.dragon.wingGroundContacts.length; c++) {
-                    const contact = this.dragon.wingGroundContacts[c];
-                    if (contact.used && Math.random() < 0.35) {
-                        this.emitWingDragDust(contact.position, this.walkSpeed);
-                    }
-                }
-            }
             return;
         }
 
@@ -2081,11 +2026,11 @@ class Game {
         const stickActive = (Math.abs(stickTurn) > 0.005 || Math.abs(stickPitch) > 0.005);
 
         // Turbo is active strictly while Space, Shift, or Right Mouse Button is held down:
-        const wantsBoost = Boolean(this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.keys['Space'] || this.mouseBoost);
+        const wantsBoost = this.ultimate.running(4) || Boolean(this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.keys['Space'] || this.mouseBoost);
 
         if (wantsBoost && this.stamina > 4) {
             this.isBoosting = true;
-            this.stamina = Math.max(0, this.stamina - 20 * delta);
+            if(!this.ultimate.running(4)) this.stamina = Math.max(0, this.stamina - 20 * delta);
         } else {
             this.isBoosting = false;
             this.stamina = Math.min(this.maxStamina, this.stamina + 22 * delta);
@@ -2299,7 +2244,7 @@ class Game {
         }
     }
 
-    collectRing(ring, byFire) {
+    collectRing(ring, byFire, magnet=false) {
         if (ring.collected) return;
         if (!byFire && this.locomotionMode === 'flying') this.route.rings++;
         ring.collected = true;
@@ -2309,7 +2254,7 @@ class Game {
         this.stamina = Math.min(this.maxStamina, this.stamina + 45);
         this.speed = Math.min(this.speed + 35, 175);
 
-        this.addScore(this.RING_POINTS, byFire ? 'Ateşle halka patlatıldı! Turbo!' : 'Halka geçildi', 'ring');
+        this.addScore(this.RING_POINTS, magnet ? 'Halka çekildi' : byFire ? 'Halka vuruldu' : 'Halka geçildi', 'ring');
     }
 
     showNotification(text, color = "#ffffff") {
@@ -2332,13 +2277,15 @@ class Game {
         const forward = this.dragon.getForwardDirection(_CAM_FWD);
 
         // Adjust camera offset smoothly between ground mode and flight mode
-        _CAM_OFF.set(0, this.locomotionMode === 'ground' ? 5.2 : 6.5, this.locomotionMode === 'ground' ? 16.5 : 24.0);
+        _CAM_OFF.set(0, this.locomotionMode === 'ground' ? 5.2 : 6.5, this.locomotionMode === 'ground' ? 21.0 : 24.0);
         this.camOffset.lerp(_CAM_OFF, delta * 3.5);
 
         _CAM_BACK.copy(forward).multiplyScalar(-this.camOffset.z);
         _CAM_UP.set(0, this.camOffset.y, 0);
         _CAM_TARGET.copy(dragonPos).add(_CAM_BACK).add(_CAM_UP);
 
+        const floor=Math.max(this.terrain.seaLevel,this.terrain.getHeight(_CAM_TARGET.x,_CAM_TARGET.z));
+        _CAM_TARGET.y=Math.max(floor+3.5,_CAM_TARGET.y);
         this.camera.position.lerp(_CAM_TARGET, delta * (this.locomotionMode === 'ground' ? 8.0 : 6.0));
 
         const lookDist = (this.locomotionMode === 'ground') ? 14 : 22;
@@ -2369,9 +2316,6 @@ class Game {
             this.screenShakeIntensity = Math.max(0, this.screenShakeIntensity - delta * 4.5);
         }
 
-        this.sunLight.position.set(dragonPos.x + 400, dragonPos.y + 550, dragonPos.z - 350);
-        this.sunLight.target.position.copy(dragonPos);
-        this.sunLight.target.updateMatrixWorld();
     }
 
     // Horizontal Compass Bar with Other Players Plotted (30Hz'e kısıldı)
@@ -2536,7 +2480,7 @@ class Game {
         // Procedural Biome Tracking & Discovery ("Gerçek biyomlar")
         if (this.terrain && this.dragon) {
             const dPos = this.dragon.group.position;
-            const currentBiome = this.terrain.getBiomeAt(dPos.x, dPos.z, dPos.y);
+            const currentBiome = this.terrain.getBiomeAt(dPos.x, dPos.z);
             if (currentBiome && currentBiome.id !== this.currentBiomeId) {
                 const prev = this.currentBiomeId;
                 this.currentBiomeId = currentBiome.id;
@@ -2654,6 +2598,7 @@ class Game {
             this.updateMenuStudio(delta);
         } else if (this.isPlaying && !this.isPaused) {
             const previousDistance = this.distance;
+            this.ultimate.update(delta);
             this.updatePhysics(delta);
             this.route.update(delta, this.distance - previousDistance, this.locomotionMode === 'flying');
             this.updateFireballsAndCombat(delta);
@@ -2665,8 +2610,8 @@ class Game {
             this.updateCrosshair(delta);
         }
 
-        this.sky.position.copy(this.camera.position);
-        this.renderer.render(this.scene, this.camera);
+        if(!this.isPaused) this.weather.update(delta);
+        this.weather.render();
     }
 
     start() {

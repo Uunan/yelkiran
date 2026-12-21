@@ -1,1003 +1,548 @@
-/**
- * dragon.js - Procedural 3D Animated Dragon Model
- * Built with Three.js geometries, articulated wings, animated tail, horns, and fire mouth point.
- */
-
-const _V_UP = (typeof THREE !== 'undefined') ? new THREE.Vector3(0, 1, 0) : null;
-const _V_TEMP1 = (typeof THREE !== 'undefined') ? new THREE.Vector3() : null;
-const _V_TEMP2 = (typeof THREE !== 'undefined') ? new THREE.Vector3() : null;
-const _V_TEMP3 = (typeof THREE !== 'undefined') ? new THREE.Vector3() : null;
-const _V_TEMP4 = (typeof THREE !== 'undefined') ? new THREE.Vector3() : null;
-const _V_BONE = (typeof THREE !== 'undefined') ? new THREE.Vector3() : null;
-const _V_TIP = (typeof THREE !== 'undefined') ? new THREE.Vector3() : null;
-const _V_FWD = (typeof THREE !== 'undefined') ? new THREE.Vector3() : null;
-const _V_MOUTH = (typeof THREE !== 'undefined') ? new THREE.Vector3() : null;
-const _Q_HEAD = (typeof THREE !== 'undefined') ? new THREE.Quaternion() : null;
+// Each breed has its own horn profile, wingspan, girth and tail length.
+const BREEDS = [
+    ['Köz', 'Alev yelpazesi', 'Yedi ateş topunu yay şeklinde fırlatır.', 0xb23520, 0x551429, 0xffad42, 1, 1, 10],
+    ['Kırağı', 'Buz fanusu', '6 saniye boyunca hasarı engeller.', 0x4c92bb, 0x214972, 0x93ffff, 1.08, 0.94, 11],
+    ['Yıldırım', 'Şimşek adımı', 'Önündeki 160 metreyi tek hamlede aşar.', 0x49409a, 0x241b46, 0xffdc51, 1.18, 0.8, 12],
+    ['Filiz', 'Can çiçeği', '8 saniyede 64 can yeniler.', 0x357452, 0x14392c, 0xb6ff64, 0.96, 1.04, 11],
+    ['Bora', 'Kasırga', '5 saniye boyunca sınırsız turbo verir.', 0x237e8c, 0x1b445d, 0x69f5ff, 1.23, 0.85, 9],
+    ['Obsidyen', 'Taş yağmuru', 'Önüne beş göktaşı düşürür.', 0x353347, 0x1a1828, 0xff6242, 0.86, 1.19, 8],
+    [
+        'Şafak',
+        'Işık çekimi',
+        '8 saniye boyunca 85 m içindeki halkaları toplar.',
+        0xd08c34,
+        0x964122,
+        0xfff5a2,
+        1.06,
+        0.96,
+        10,
+    ],
+    [
+        'Girdap',
+        'Gelgit',
+        'Yakındaki düşman atışlarını söndürüp enerji kazanır.',
+        0x156688,
+        0x153153,
+        0x56dfed,
+        1.12,
+        0.91,
+        14,
+    ],
+    ['Diken', 'Diken çemberi', 'Çevresine 12 ateş topu saçar.', 0x70244d, 0x361830, 0xf67ebe, 0.93, 1.08, 12],
+    ['Ayaz', 'Ay sıçrayışı', 'Havalanır ve 80 metre yükselir.', 0xa8b0d8, 0x4d447c, 0xe5cbff, 1.16, 0.87, 13],
+].map(([name, ultimate, description, scale, wing, eye, span, girth, length], id) => ({
+    id,
+    name,
+    ultimate,
+    description,
+    scale,
+    wing,
+    eye,
+    span,
+    girth,
+    length,
+}));
 
 class Dragon {
-    constructor() {
+    constructor(type = 0) {
         this.group = new THREE.Group();
-        this.flapPhase = 0;
-        this.tailPhase = 0;
-        this.lastFlapSign = 1;
+        this.rig = Rig.node(this.group);
+        this.time = this.flapPhase = this.stride = this.hit = this.roar = 0;
+        this.fold = 1;
 
-        // Gliding & Flap Mechanics ("Hiç gaz vermeyince süzülsün, arada bir kanat çırpsın, smooth olsun")
-        this.glideWeight = 1.0; // 0 = full continuous boost flap, 1 = majestic glide
-        this.autoFlapPhase = 0;
-        this.lastAutoFlapSign = 1;
-
-        // Aerodynamic Bullet Dive Folding ("Mermi gibi dalış")
-        this.bulletTuck = 0; // 0 = fully spread wings, 1 = tightly folded bullet/falcon stoop
-
-        // Neck & Head look damping
-        this.neckYaw = 0;
-        this.neckPitch = 0;
-
-        // Air micro-turbulence phase
-        this.airTime = 0;
-
-        // Locomotion state machine & Ground posture ("Yerde yürüyebilme, zıplama, uçma")
-        this.locomotionMode = 'flying'; // 'flying' or 'ground'
-        this.groundFoldWeight = 0;      // 0 = in flight, 1 = grounded resting wings
-        this.walkCycle = 0;
-        this.lastStepIdx = 0;
-        this.legs = {};
-
-        // Terrain reference & Dynamic Wing Ground Drag Physics ("Yerde sürünsün kanadı fizik motoruyla")
-        this.terrain = null;
-        this.leftWingPhysicsLift = 0;
-        this.rightWingPhysicsLift = 0;
-        this.leftWingPhysicsDrag = 0;
-        this.rightWingPhysicsDrag = 0;
-        this.wingGroundContacts = []; // Array of { position: THREE.Vector3, speed: number } for trailing ground dust
-
-        // Materials with rich specular & faceted low-poly dragon scales
-        this.scaleMat = new THREE.MeshStandardMaterial({
-            color: 0x8b1e1e, // Crimson dragon scales
-            roughness: 0.42,
-            metalness: 0.32,
-            flatShading: true
-        });
-
-        this.bellyMat = new THREE.MeshStandardMaterial({
-            color: 0xd4af37, // Golden ivory ventral dragon armor plates
-            roughness: 0.48,
-            metalness: 0.25,
-            flatShading: true
-        });
-
-        this.wingSkinMat = new THREE.MeshStandardMaterial({
-            color: 0x5a1010, // Leathery double-sided wing membrane
-            roughness: 0.65,
-            metalness: 0.12,
-            side: THREE.DoubleSide,
-            flatShading: true
-        });
-
-        this.hornMat = new THREE.MeshStandardMaterial({
-            color: 0x1f1917, // Polished obsidian bone horns & talons
-            roughness: 0.25,
-            metalness: 0.52,
-            flatShading: true
-        });
-
-        this.eyeMat = new THREE.MeshStandardMaterial({
-            color: 0xffaa00, // Fiery glowing dragon eyes
-            emissive: 0xff7700,
-            emissiveIntensity: 0.95,
-            roughness: 0.2,
-            metalness: 0.8
-        });
-
-        // Independent materials per dragon instance
-        this.scaleMat = this.scaleMat.clone();
-        this.wingSkinMat = this.wingSkinMat.clone();
-        this.eyeMat = this.eyeMat.clone();
-        this.hornMat = this.hornMat.clone();
-        this.bellyMat = this.bellyMat.clone();
-
-        this.rider = null;
-        this.customColors = {
-            scale: 0x8b1e1e,
-            wing: 0x5a1010,
-            eye: 0xffaa00
-        };
-
-        this.buildModel();
+        this.setBreed(type);
     }
 
-    setCustomization(options = {}) {
-        if (options.scale !== undefined) {
-            this.scaleMat.color.set(options.scale);
-            this.customColors.scale = options.scale;
-        }
-        if (options.wing !== undefined) {
-            this.wingSkinMat.color.set(options.wing);
-            this.customColors.wing = options.wing;
-        }
-        if (options.eye !== undefined) {
-            this.eyeMat.color.set(options.eye);
-            this.eyeMat.emissive.set(options.eye);
-            this.customColors.eye = options.eye;
-        }
-    }
-
-    flashHit() {
-        if (!this.scaleMat) return;
-        this.scaleMat.emissive.setHex(0xff3333);
-        this.scaleMat.emissiveIntensity = 0.85;
-        setTimeout(() => {
-            if (this.scaleMat) {
-                this.scaleMat.emissive.setHex(0x000000);
-                this.scaleMat.emissiveIntensity = 0;
-            }
-        }, 180);
-    }
-
-    // Elliptical sections [z, centre height, half width, half height].
-    loft(sections, material = this.scaleMat) {
-        const xyz = [], faces = [], sides = 10;
-        sections.forEach(([z, y, w, h], row) => {
-            for (let i = 0; i < sides; i++) {
-                const angle = i * 2 * Math.PI / sides;
-                xyz.push(w*Math.cos(angle), y+h*Math.sin(angle), z);
-                const a = row*sides+i, b = row*sides+(i+1)%sides;
-                if (row) faces.push(a-sides,b-sides,b, a-sides,b,a);
-            }
-        });
-        const end = (sections.length-1)*sides;
-        for (let i=1; i<sides-1; i++) faces.push(0,i+1,i, end,end+i,end+i+1);
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
-        geo.setIndex(faces);
-        geo.computeVertexNormals();
-        return new THREE.Mesh(geo,material);
-    }
-
-    buildModel() {
-        this.body = this.loft([[-3.7,0.6,1,1],[-2.35,0.18,1.85,1.48],[-1,0,2,1.55],
-            [0.6,0,1.66,1.32],[1.9,0,1.75,1.26],[3.6,0,1.04,0.94]]);
-        this.body.position.set(0, 0, 0);
-        this.group.add(this.body);
-
-        // Segmented ventral belly armor plates (strictly under the belly, Y < -0.4, NEVER clips back)
-        for (let b = 0; b < 5; b++) {
-            const bz = -2.2 + b * 1.0;
-            const bRadius = 1.3 - Math.abs(b - 2) * 0.15;
-            const plateGeo = new THREE.BoxGeometry(bRadius * 1.4, 0.35, 0.75);
-            const plate = new THREE.Mesh(plateGeo, this.bellyMat);
-            plate.position.set(0, -0.95 + Math.sin(b * 0.6) * 0.08, bz);
-            plate.rotation.x = 0.08 * (b - 2);
-            this.group.add(plate);
-        }
-
-        // Spine spikes along dorsal back (+Y top)
-        for (const i of [-2,-1,2]) {
-            const h = 1.3 - Math.abs(i) * 0.18;
-            const spikeGeo = new THREE.ConeGeometry(0.3, h, 4);
-            const spike = new THREE.Mesh(spikeGeo, this.hornMat);
-            spike.position.set(0, 1.25, i * 1.1);
-            spike.rotation.x = -0.25;
-            this.group.add(spike);
-        }
-
-        // --- 2. SOLID ARTICULATED NECK & HEAD ---
-        this.neckGroup = new THREE.Group();
-        this.neckGroup.position.set(0, 0.35, -3.0);
-
-        this.neckGroup.add(this.loft([[-2.95,2.46,0.68,0.68],[-2.1,2,0.85,0.94],
-            [-1.48,1.3,1.02,1.12],[-0.65,0.7,1.19,1.3],[0.6,0.14,1.44,1.26]]));
-
-        // Neck crest spikes
-        for (let n = 0; n < 2; n++) {
-            const nSpike = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.85, 4), this.hornMat);
-            nSpike.position.set(0, 1.3 + n * 0.9, -0.8 - n * 0.8);
-            nSpike.rotation.x = -0.3;
-            this.neckGroup.add(nSpike);
-        }
-
-        // Head Group (solidly mounted on neckGroup)
-        this.headGroup = new THREE.Group();
-        this.headGroup.position.set(0, 2.5, -2.5);
-
-        this.headGroup.add(this.loft([[-3.12,-0.08,0.42,0.27],[-2.74,-0.04,0.64,0.38],
-            [-1.8,0,0.64,0.39],[-1.12,0.12,1,0.66],[-0.35,0.16,1.12,0.84],[0.66,0.04,0.74,0.63]]));
-        this.jawGroup = new THREE.Group();
-        this.jawGroup.position.set(0,-0.36,-0.65);
-        this.jawGroup.add(this.loft([[-2.4,0,0.39,0.09],[-1.8,-0.07,0.58,0.17],
-            [0,-0.1,0.76,0.29]],this.bellyMat));
-        this.headGroup.add(this.jawGroup);
-        for (const side of [-1, 1]) {
-            const detail = (x,y,z,w,h,d,mat) => {
-                const mesh = new THREE.Mesh(new THREE.SphereGeometry(1,8,6),mat);
-                mesh.position.set(side*x,y,z);
-                mesh.scale.set(w,h,d);
-                mesh.rotation.y = side*0.28;
-                mesh.rotation.x = -0.24;
-                this.headGroup.add(mesh);
-            };
-            detail(0.92,0.24,-1.04,0.165,0.23,0.39,this.hornMat);
-            detail(1.01,0.24,-1.08,0.14,0.155,0.28,this.eyeMat);
-            detail(1.14,0.24,-1.1,0.035,0.13,0.045,this.hornMat);
-            detail(0.42,0.2,-2.82,0.12,0.07,0.16,this.hornMat);
-            detail(0.84,0.47,-1,0.24,0.14,0.58,this.scaleMat);
-        }
-
-        // 4-Horn Crown (sweeping backward gracefully)
-        const hornL = this.createHorn(-0.75);
-        const hornR = this.createHorn(0.75);
-        this.headGroup.add(hornL);
-        this.headGroup.add(hornR);
-
-        // Mouth emitter anchor (for fireball shooting & flame effects)
-        this.mouthPoint = new THREE.Object3D();
-        this.mouthPoint.position.set(0, -0.15, -3.2);
-        this.headGroup.add(this.mouthPoint);
-
-        this.neckGroup.add(this.headGroup);
-        this.group.add(this.neckGroup);
-
-        // --- 3. MAJESTIC SCALLOPED DRAGON WINGS ---
-        this.leftWing = this.createWing(1);
-        this.rightWing = this.createWing(-1);
-        this.leftWing.position.set(1.4, 0.8, -0.7);
-        this.rightWing.position.set(-1.4, 0.8, -0.7);
-        this.group.add(this.leftWing);
-        this.group.add(this.rightWing);
-
-        // --- 4. 5-SEGMENTED ARTICULATED TAIL ---
-        this.tailSegments = [];
-        let parentJoint = this.group;
-        let attachZ = 3.2;
-
-        for (let i = 0; i < 5; i++) {
-            const joint = new THREE.Group();
-            joint.position.set(0, 0, attachZ);
-
-            const segRadius = 1.3 * (1 - (i / 5) * 0.72);
-            const segLength = 1.95;
-            const segGeo = new THREE.CylinderGeometry(segRadius - 0.18, segRadius, segLength + 0.20, 9);
-            segGeo.rotateX(Math.PI / 2);
-
-            const segMesh = new THREE.Mesh(segGeo, this.scaleMat);
-            segMesh.position.set(0, 0, segLength * 0.5);
-            joint.add(segMesh);
-
-            // Tail spine
-            const tailSpike = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.8, 4), this.hornMat);
-            tailSpike.position.set(0, segRadius * 0.85, segLength * 0.4);
-            tailSpike.rotation.x = 0.62;
-            tailSpike.scale.setScalar(1 - i * 0.13);
-            joint.add(tailSpike);
-
-            parentJoint.add(joint);
-            this.tailSegments.push(joint);
-            parentJoint = joint;
-            attachZ = segLength;
-        }
-
-        // Tail tip blade (flat horizontal aerodynamic elevator fin)
-        const spadeGeo = new THREE.ConeGeometry(0.9, 2.2, 4);
-        spadeGeo.rotateX(Math.PI / 2);
-        const spade = new THREE.Mesh(spadeGeo, this.hornMat);
-        spade.scale.set(1.5, 0.12, 1.0);
-        spade.position.set(0, 0, 2.55);
-        parentJoint.add(spade);
-
-        // 4 Articulated quadruped legs for walking, jumping, and predatory flight tuck
-        this.buildArticulatedLegs();
-    }
-
-    createHorn(xOffset) {
-        const hornGroup = new THREE.Group();
-        const side = Math.sign(xOffset);
-        hornGroup.position.set(xOffset * 0.84, 0.5, 0);
-        const base = new THREE.Vector3(), bend = new THREE.Vector3(side*0.44,0.68,1.08);
-        const tip = new THREE.Vector3(side*0.55,1.52,2.2);
-        hornGroup.add(this.createBoneBetween(base,bend,0.36,0.205,this.hornMat));
-        hornGroup.add(this.createBoneBetween(bend,tip,0.205,0.008,this.hornMat));
-        hornGroup.add(this.createBoneBetween(new THREE.Vector3(side*0.25,-0.46,-0.48),
-            new THREE.Vector3(side*0.93,-0.05,0.96),0.24,0.01,this.hornMat));
-        return hornGroup;
-    }
-
-    createBoneBetween(pA, pB, rStart, rEnd, mat) {
-        const dir = new THREE.Vector3().subVectors(pB, pA);
-        const len = dir.length();
-        if (len < 0.001) return new THREE.Group();
-        const geo = new THREE.CylinderGeometry(rEnd, rStart, len, 6);
-        geo.translate(0, len * 0.5, 0);
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.copy(pA);
-        mesh.quaternion.setFromUnitVectors(_V_UP || new THREE.Vector3(0, 1, 0), dir.clone().normalize());
-        mesh.userData.baseLen = len;
-        return mesh;
-    }
-
-    updateBone(mesh, pA, pB) {
-        if (!mesh) return;
-        const dir = (_V_BONE || new THREE.Vector3()).subVectors(pB, pA);
-        const len = dir.length();
-        if (len < 0.001) {
-            mesh.visible = false;
-            return;
-        }
-        mesh.visible = true;
-        mesh.position.copy(pA);
-        const baseLen = mesh.userData.baseLen || len;
-        mesh.scale.set(1, Math.max(0.01, len / baseLen), 1);
-        mesh.quaternion.setFromUnitVectors(_V_UP || new THREE.Vector3(0, 1, 0), dir.normalize());
-    }
-
-    updateMembraneGeometry(membrane, landmarks) {
-        if (!membrane || !membrane.geometry) return;
-        const pos = membrane.geometry.attributes.position;
-        if (!pos) return;
-
-        pos.setXYZ(0, landmarks.shoulder.x, landmarks.shoulder.y, landmarks.shoulder.z);
-        pos.setXYZ(1, landmarks.elbow.x,    landmarks.elbow.y,    landmarks.elbow.z);
-        pos.setXYZ(2, landmarks.tip.x,      landmarks.tip.y,      landmarks.tip.z);
-        pos.setXYZ(3, landmarks.d1.x,       landmarks.d1.y,       landmarks.d1.z);
-        pos.setXYZ(4, landmarks.d2.x,       landmarks.d2.y,       landmarks.d2.z);
-        pos.setXYZ(5, landmarks.d3.x,       landmarks.d3.y,       landmarks.d3.z);
-        pos.setXYZ(6, landmarks.flank.x,    landmarks.flank.y,    landmarks.flank.z);
-
-        // Scallops follow the moving ribs as the wing folds.
-        for (let i = 0; i < 3; i++) {
-            const a = i + 3, b = a + 1;
-            pos.setXYZ(7+i, (pos.getX(a)+pos.getX(b))*0.5,
-                (pos.getY(a)+pos.getY(b))*0.5 + 0.18,
-                (pos.getZ(a)+pos.getZ(b))*0.4 + pos.getZ(1)*0.2);
-        }
-        pos.needsUpdate = true;
-        membrane.geometry.computeVertexNormals();
-        membrane.geometry.computeBoundingSphere();
-    }
-
-    createWing(side) {
-        // side: 1 for left (+X), -1 for right (-X)
-        const wingRoot = new THREE.Group();
-
-        // 3D Anatomical Landmarks (strictly locked in flight plane)
-        const pShoulder = new THREE.Vector3(0, 0, 0);
-        const pElbow    = new THREE.Vector3(side * 4.6, 0.35, -0.2);
-        const pTip      = new THREE.Vector3(side * 11.2, 0.10, 0.8);
-        const pD1       = new THREE.Vector3(side * 9.8, -0.15, 3.8);
-        const pD2       = new THREE.Vector3(side * 6.6, -0.15, 4.4);
-        const pD3       = new THREE.Vector3(side * 3.4, -0.15, 3.6);
-        const pFlank    = new THREE.Vector3(0, -0.10, 2.2);
-
-        // 1. Muscular Leading Edge Bones (Cylinder joints locked to 3D landmarks)
-        const upperArm = this.createBoneBetween(pShoulder, pElbow, 0.55, 0.38, this.scaleMat);
-        const foreArm  = this.createBoneBetween(pElbow, pTip, 0.38, 0.22, this.scaleMat);
-        wingRoot.add(upperArm);
-        wingRoot.add(foreArm);
-
-        // Hooked Thumb Claw at elbow bend
-        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.0, 4), this.hornMat);
-        claw.position.copy(pElbow);
-        claw.rotation.set(Math.PI / 2.5, 0, -side * 0.3);
-        wingRoot.add(claw);
-
-        // Wing tip talon
-        const tipClaw = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.8, 4), this.hornMat);
-        tipClaw.position.copy(pTip);
-        tipClaw.rotation.set(Math.PI / 3, 0, side * 0.4);
-        wingRoot.add(tipClaw);
-
-        // 2. Wing Struts / Rib Digits (Authentic bat-wing skeletal struts)
-        const rib1 = this.createBoneBetween(pTip, pD1, 0.16, 0.08, this.scaleMat);
-        const rib2 = this.createBoneBetween(pElbow, pD2, 0.20, 0.08, this.scaleMat);
-        const rib3 = this.createBoneBetween(pElbow, pD3, 0.18, 0.08, this.scaleMat);
-        wingRoot.add(rib1);
-        wingRoot.add(rib2);
-        wingRoot.add(rib3);
-
-        // 3. Majestic Scalloped Bat-Wing Membrane (Built directly from 3D landmarks)
-        const positions = new Float32Array([
-            pShoulder.x, pShoulder.y, pShoulder.z, // 0
-            pElbow.x,    pElbow.y,    pElbow.z,    // 1
-            pTip.x,      pTip.y,      pTip.z,      // 2
-            pD1.x,       pD1.y,       pD1.z,       // 3
-            pD2.x,       pD2.y,       pD2.z,       // 4
-            pD3.x,       pD3.y,       pD3.z,       // 5
-            pFlank.x, pFlank.y, pFlank.z,
-            0,0,0, 0,0,0, 0,0,0
-        ]);
-        const indices = [0,1,6, 1,5,9, 1,9,6, 1,4,8, 1,8,5, 1,3,7, 1,7,4, 1,2,3];
-        if (side < 0) indices.reverse();
-
-        const memGeo = new THREE.BufferGeometry();
-        memGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        memGeo.setIndex(indices);
-        memGeo.computeVertexNormals();
-
-        const membrane = new THREE.Mesh(memGeo, this.wingSkinMat);
-        this.updateMembraneGeometry(membrane, {shoulder:pShoulder, elbow:pElbow,
-            tip:pTip, d1:pD1, d2:pD2, d3:pD3, flank:pFlank});
-        wingRoot.add(membrane);
-
-        // Landmarks and simulation state for Wing Ground Physics Engine ("Yerde sürünsün fizik motoruyla")
-        wingRoot.userData = {
-            side: side,
-            upperArm: upperArm,
-            foreArm: foreArm,
-            claw: claw,
-            tipClaw: tipClaw,
-            rib1: rib1,
-            rib2: rib2,
-            rib3: rib3,
-            membrane: membrane,
-            baseLandmarks: {
-                shoulder: pShoulder.clone(),
-                elbow: pElbow.clone(),
-                tip: pTip.clone(),
-                d1: pD1.clone(),
-                d2: pD2.clone(),
-                d3: pD3.clone(),
-                flank: pFlank.clone()
-            },
-            foldedLandmarks: {
-                shoulder: pShoulder.clone(),
-                elbow: new THREE.Vector3(side * 2.65, 1.55, 0.35),
-                tip: new THREE.Vector3(side * 4.8, 0.48, 3.2),
-                d1: new THREE.Vector3(side * 4.2, -1.1, 4.55),
-                d2: new THREE.Vector3(side * 3.2, -1.3, 4.2),
-                d3: new THREE.Vector3(side * 2.0, -1.0, 3.6),
-                flank: new THREE.Vector3(0, -0.10, 2.0)
-            },
-            currentLandmarks: {
-                shoulder: pShoulder.clone(),
-                elbow: pElbow.clone(),
-                tip: pTip.clone(),
-                d1: pD1.clone(),
-                d2: pD2.clone(),
-                d3: pD3.clone(),
-                flank: pFlank.clone()
-            },
-            isFolded: false,
-            groundContactAmount: 0
-        };
-
-        return wingRoot;
-    }
-
-    // Procedural Wing Ground Collision & Dynamic Terrain Drag Physics Engine
-    updateWingGroundPhysics(wing, side, delta, walkSpeed, terrain) {
-        if (!wing || !wing.userData) return;
-        const u = wing.userData;
-        const base = u.baseLandmarks;
-        const fold = u.foldedLandmarks;
-        const curr = u.currentLandmarks;
-        const foldWeight = this.groundFoldWeight || 0;
-
-        // In full flight (airborne, foldWeight ~ 0): restore base landmarks cleanly
-        if (foldWeight < 0.005) {
-            if (u.isFolded) {
-                u.isFolded = false;
-                u.groundContactAmount = 0;
-                for (const k in base) {
-                    curr[k].copy(base[k]);
-                }
-                this.updateBone(u.upperArm, curr.shoulder, curr.elbow);
-                this.updateBone(u.foreArm, curr.elbow, curr.tip);
-                this.updateBone(u.rib1, curr.tip, curr.d1);
-                this.updateBone(u.rib2, curr.elbow, curr.d2);
-                this.updateBone(u.rib3, curr.elbow, curr.d3);
-                if (u.claw) u.claw.position.copy(curr.elbow);
-                if (u.tipClaw) {
-                    u.tipClaw.position.copy(curr.tip);
-                    const tipDir = (_V_TIP || new THREE.Vector3()).subVectors(curr.tip, curr.elbow).normalize();
-                    if (tipDir.lengthSq() > 0.001) u.tipClaw.quaternion.setFromUnitVectors(_V_UP || new THREE.Vector3(0, 1, 0), tipDir);
-                }
-                this.updateMembraneGeometry(u.membrane, curr);
-            }
-            if (side > 0) {
-                this.leftWingPhysicsLift = THREE.MathUtils.damp(this.leftWingPhysicsLift, 0, 10.0, delta);
-                this.leftWingPhysicsDrag = THREE.MathUtils.damp(this.leftWingPhysicsDrag, 0, 10.0, delta);
-            } else {
-                this.rightWingPhysicsLift = THREE.MathUtils.damp(this.rightWingPhysicsLift, 0, 10.0, delta);
-                this.rightWingPhysicsDrag = THREE.MathUtils.damp(this.rightWingPhysicsDrag, 0, 10.0, delta);
-            }
-            return;
-        }
-
-        u.isFolded = true;
-
-        // 1. Calculate Target Folded Landmarks in wing local space
-        for (const k in base) {
-            curr[k].lerpVectors(base[k], fold[k], foldWeight);
-        }
-
-        // Ensure wing world matrix is up to date for world space queries
-        wing.updateMatrixWorld(true);
-
-        // 2. Sample world positions of trailing tips to detect terrain contact/penetration
-        // (Elbow and shoulder are high on dragon torso, only tip, d1, d2, d3 reach down to terrain)
-        const wTip = wing.localToWorld((_V_TEMP1 || new THREE.Vector3()).copy(curr.tip));
-        const wD1  = wing.localToWorld((_V_TEMP2 || new THREE.Vector3()).copy(curr.d1));
-        const wD2  = wing.localToWorld((_V_TEMP3 || new THREE.Vector3()).copy(curr.d2));
-        const wD3  = wing.localToWorld((_V_TEMP4 || new THREE.Vector3()).copy(curr.d3));
-
-        const sea = (terrain && terrain.seaLevel !== undefined) ? terrain.seaLevel : -999;
-        const hTip = terrain ? Math.max(sea, terrain.getHeight(wTip.x, wTip.z)) : 0;
-        const hD1  = terrain ? Math.max(sea, terrain.getHeight(wD1.x,  wD1.z))  : 0;
-        const hD2  = terrain ? Math.max(sea, terrain.getHeight(wD2.x,  wD2.z))  : 0;
-        const hD3  = terrain ? Math.max(sea, terrain.getHeight(wD3.x,  wD3.z))  : 0;
-
-        const margin = 0.16; // Maintain clearance above terrain polygons to prevent clipping
-        const penTip = (hTip + margin) - wTip.y;
-        const penD1  = (hD1  + margin) - wD1.y;
-        const penD2  = (hD2  + margin) - wD2.y;
-        const penD3  = (hD3  + margin) - wD3.y;
-
-        const maxPen = Math.max(0, penTip, penD1, penD2, penD3);
-        const isTouching = (maxPen > 0 || penTip > -0.22 || penD1 > -0.22 || penD2 > -0.22);
-        const moving = Math.abs(walkSpeed) > 0.35;
-
-        // 3. Whole-Wing Kinematic IK Lift: Elevates the wing root rotation to keep tips skimming terrain
-        const targetLift = Math.min(0.65, maxPen * 0.28) * foldWeight;
-        // Ground Drag Sweep: Pulls wings backward with ground friction when walking
-        const targetDrag = (isTouching && moving)
-            ? Math.min(0.24, Math.abs(walkSpeed) * 0.007) * Math.sign(walkSpeed) * foldWeight
-            : 0;
-
-        if (side > 0) {
-            this.leftWingPhysicsLift = THREE.MathUtils.damp(this.leftWingPhysicsLift, targetLift, 14.0, delta);
-            this.leftWingPhysicsDrag = THREE.MathUtils.damp(this.leftWingPhysicsDrag, targetDrag, 12.0, delta);
-        } else {
-            this.rightWingPhysicsLift = THREE.MathUtils.damp(this.rightWingPhysicsLift, targetLift, 14.0, delta);
-            this.rightWingPhysicsDrag = THREE.MathUtils.damp(this.rightWingPhysicsDrag, targetDrag, 12.0, delta);
-        }
-
-        u.groundContactAmount = isTouching ? 1.0 : 0.0;
-
-        // 4. Subtle Trailing Tip Flex & Ground Crawl ("Yerde sürünsün fizik motoruyla")
-        // Flexible membrane tips curl gently upward & backward as they drag along terrain
-        if (isTouching) {
-            const contactAmount = Math.min(1.0, Math.max(0, (maxPen + 0.22) / 0.45));
-            const flexUp = contactAmount * 0.35 * foldWeight;
-            const flexBack = (moving ? Math.min(0.32, Math.abs(walkSpeed) * 0.011) : 0) * contactAmount * foldWeight;
-
-            curr.tip.y += flexUp * 0.55;
-            curr.d1.y  += flexUp * 0.75;
-            curr.d2.y  += flexUp * 0.45;
-
-            curr.tip.z += flexBack * 0.50;
-            curr.d1.z  += flexBack * 0.70;
-            curr.d2.z  += flexBack * 0.40;
-
-            // Emit dynamic ground dust trails where wing tips drag on the terrain
-            // (havuzlu obje: kare-başı tahsis yok)
-            if (moving && Math.abs(walkSpeed) > 4.5 && this.wingGroundContacts.length < 4) {
-                let slot = null;
-                for (let k = 0; k < this.wingGroundContacts.length; k++) {
-                    if (this.wingGroundContacts[k].used !== true) { slot = this.wingGroundContacts[k]; break; }
-                }
-                if (!slot) {
-                    slot = { position: new THREE.Vector3(), speed: 0, used: false };
-                    this.wingGroundContacts.push(slot);
-                }
-                slot.position.copy(wD1);
-                slot.speed = Math.abs(walkSpeed);
-                slot.used = true;
-            }
-        }
-
-        // 5. Update skeletal bones & membrane mesh
-        this.updateBone(u.upperArm, curr.shoulder, curr.elbow);
-        this.updateBone(u.foreArm, curr.elbow, curr.tip);
-        this.updateBone(u.rib1, curr.tip, curr.d1);
-        this.updateBone(u.rib2, curr.elbow, curr.d2);
-        this.updateBone(u.rib3, curr.elbow, curr.d3);
-
-        if (u.claw) u.claw.position.copy(curr.elbow);
-        if (u.tipClaw) {
-            u.tipClaw.position.copy(curr.tip);
-            const tipDir = (_V_TIP || new THREE.Vector3()).subVectors(curr.tip, curr.elbow).normalize();
-            if (tipDir.lengthSq() > 0.001) u.tipClaw.quaternion.setFromUnitVectors(_V_UP || new THREE.Vector3(0, 1, 0), tipDir);
-        }
-
-        this.updateMembraneGeometry(u.membrane, curr);
-    }
-
-    buildArticulatedLegs() {
-        this.legs = {};
-
-        const legConfigs = [
-            { key: 'fl', side: 1,  isFront: true,  x: 1.4,  y: -0.3, z: -1.2 },
-            { key: 'fr', side: -1, isFront: true,  x: -1.4, y: -0.3, z: -1.2 },
-            { key: 'rl', side: 1,  isFront: false, x: 1.5,  y: -0.2, z: 1.6 },
-            { key: 'rr', side: -1, isFront: false, x: -1.5, y: -0.2, z: 1.6 }
-        ];
-
-        legConfigs.forEach(cfg => {
-            const root = new THREE.Group();
-            root.position.set(cfg.x, cfg.y, cfg.z);
-
-            const thighLen = cfg.isFront ? 1.35 : 1.55;
-            const thighGeo = new THREE.CylinderGeometry(0.24, 0.44, thighLen, 6);
-            thighGeo.translate(0, -thighLen * 0.5, 0);
-            const thighMesh = new THREE.Mesh(thighGeo, this.scaleMat);
-            root.add(thighMesh);
-
-            const knee = new THREE.Group();
-            knee.position.set(0, -thighLen, 0);
-            root.add(knee);
-
-            const shinLen = cfg.isFront ? 1.25 : 1.45;
-            const shinGeo = new THREE.CylinderGeometry(0.20, 0.32, shinLen, 6);
-            shinGeo.translate(0, -shinLen * 0.5, 0);
-            const shinMesh = new THREE.Mesh(shinGeo, this.scaleMat);
-            knee.add(shinMesh);
-
-            const foot = new THREE.Group();
-            foot.position.set(0, -shinLen, 0);
-            knee.add(foot);
-
-            // Paw / Foot pad
-            const padGeo = new THREE.BoxGeometry(0.48, 0.20, 0.65);
-            const pad = new THREE.Mesh(padGeo, this.hornMat);
-            pad.position.set(0, -0.10, -0.12);
-            foot.add(pad);
-
-            // 3 sharp talons
-            [-0.15, 0, 0.15].forEach(tx => {
-                const talonGeo = new THREE.ConeGeometry(0.08, 0.42, 4);
-                talonGeo.rotateX(-Math.PI / 2.3);
-                const talon = new THREE.Mesh(talonGeo, this.hornMat);
-                talon.position.set(tx, -0.10, -0.45);
-                foot.add(talon);
-            });
-
-            this.group.add(root);
-
-            this.legs[cfg.key] = {
-                root,
-                knee,
-                foot,
-                side: cfg.side,
-                isFront: cfg.isFront
-            };
-        });
-    }
-
-    update(delta, speedRatio, isBoosting, rollAngle, pitchAngle, isAutoFlapping = false, autoFlapProgress = 0, locomotionMode = 'flying', walkSpeed = 0, terrain = null) {
-        this.airTime += delta;
-        const activeTerrain = terrain || this.terrain;
-
-        // Locomotion & Ground Wing Fold Transition
-        this.locomotionMode = locomotionMode;
-        const targetFold = (locomotionMode === 'ground') ? 1.0 : 0.0;
-        this.groundFoldWeight = THREE.MathUtils.damp(this.groundFoldWeight || 0, targetFold, 4.0, delta);
-
-        // Ground proximity calculation for low-altitude aerodynamics ("İrtifa 80'in altındaysa yere yakın varsayalım, kanat çırpmayı ona göre arttıralım")
-        let groundProximity = 0;
-        if (locomotionMode === 'flying' && activeTerrain) {
-            const groundH = activeTerrain.getHeight(this.group.position.x, this.group.position.z);
-            const effectiveFloor = Math.max(activeTerrain.seaLevel || 0, groundH);
-            const currentAlt = Math.max(0, this.group.position.y - effectiveFloor);
-            // 0 at altitude >= 80m, smoothly scaling up to 1.0 as altitude reaches surface (<= 5m)
-            groundProximity = (currentAlt < 80.0) ? THREE.MathUtils.clamp((80.0 - currentAlt) / 75.0, 0, 1.0) : 0;
-        }
-
-        // 1. Determine Target Gliding Weight
-        // If boosting: 0.0 (active powerful propulsion flap)
-        // If climbing hard: 0.25 (flaps to gain height)
-        // If low over terrain: blends toward power flapping to generate ground cushion lift!
-        // Otherwise (cruising / coasting / auto-flapping): 1.0 (smoothly controlled via slowFlapStroke)
-        let targetGlide = 1.0;
-        if (isBoosting) {
-            targetGlide = 0.0;
-        } else if (pitchAngle > 0.42) {
-            targetGlide = 0.35;
-        } else if (groundProximity > 0.02) {
-            // As altitude drops below 80, gliding decreases and continuous flapping increases
-            targetGlide = THREE.MathUtils.lerp(1.0, 0.05, Math.pow(groundProximity, 0.75));
-        }
-
-        // Smooth easing between manual power flap and gliding
-        this.glideWeight = THREE.MathUtils.damp(this.glideWeight, targetGlide, 2.8, delta);
-
-        // 2. Active Power Flap Phase (frequency boosted near ground & during boost)
-        const groundFreqBoost = groundProximity * 2.2;
-        const flapFreq = (2.2 + speedRatio * 1.8 + groundFreqBoost) * (Math.PI * 2);
-        this.flapPhase += delta * flapFreq;
-        const powerFlapSin = Math.sin(this.flapPhase);
-
-        // Play wing flap sound on downstroke (amplified frequency and volume when near ground)
-        if (this.glideWeight < 0.65 && this.groundFoldWeight < 0.4) {
-            if (powerFlapSin < -0.2 && this.lastFlapSign >= -0.2) {
-                if (window.soundSystem) {
-                    const flapVol = isBoosting ? 1.3 : (0.92 + groundProximity * 0.45);
-                    window.soundSystem.playWingFlap(flapVol);
-                }
-            }
-        }
-        this.lastFlapSign = powerFlapSin;
-
-        // 3. Smooth Natural Flap Engine ("İrtifa 80'in altındaysa kanat çırpması hem daha sık hem daha derin")
-        let slowFlapStroke = 0;
-
-        if (isAutoFlapping && autoFlapProgress > 0 && autoFlapProgress <= 1.0) {
-            const freqMultiplier = 1.0 + groundProximity * 0.85;
-            const currentFreq = THREE.MathUtils.lerp(1.45, 0.85, autoFlapProgress) * (Math.PI * 2) * freqMultiplier;
-            this.autoFlapPhase += delta * currentFreq;
-
-            const envelope = Math.sin(autoFlapProgress * Math.PI);
-            // Flap stroke amplitude boosted when near ground (< 80m)
-            const strokeAmp = 0.72 + groundProximity * 0.32;
-            slowFlapStroke = Math.sin(this.autoFlapPhase) * envelope * strokeAmp;
-
-            if (slowFlapStroke < -0.22 && this.lastAutoFlapSign >= -0.22 && this.groundFoldWeight < 0.4) {
-                if (window.soundSystem) {
-                    window.soundSystem.playWingFlap(0.88 + groundProximity * 0.48);
-                }
-            }
-            this.lastAutoFlapSign = slowFlapStroke;
-        } else {
-            this.autoFlapPhase = 0;
-            this.lastAutoFlapSign = 1;
-        }
-
-        // 4. Bullet Dive Aerodynamics ("Aşağı doğru dümdüz inince mermi gibi olcak")
-        const diveDepth = Math.max(0, -pitchAngle);
-        const normalizedDive = Math.min(1.0, diveDepth / 0.72);
-        const boostMultiplier = isBoosting ? 1.45 : 1.0;
-        const targetBulletTuck = (locomotionMode === 'ground') ? 0 : Math.min(1.0, normalizedDive * boostMultiplier);
-
-        this.bulletTuck = THREE.MathUtils.damp(this.bulletTuck || 0, targetBulletTuck, 3.8, delta);
-
-        // Aerodynamics & Posture
-        const airTurbulence = Math.sin(this.airTime * 2.2) * 0.035;
-        const glideDihedral = 0.07 + airTurbulence;
-
-        // Normal gliding wing angles (when not in bullet tuck)
-        const glideLeftZ = -(glideDihedral + slowFlapStroke) - (rollAngle * 0.32);
-        const glideRightZ = (glideDihedral + slowFlapStroke) - (rollAngle * 0.32);
-
-        // Manual Power Flapping angles (amplitude boosted when near ground for aerodynamic cushion)
-        const groundAmpBoost = groundProximity * 0.32;
-        const powerAmp = 0.60 + groundAmpBoost;
-        const flapSuppression = 1.0 - this.bulletTuck * 0.85;
-        const powerLeftZ = -powerFlapSin * powerAmp * flapSuppression;
-        const powerRightZ = powerFlapSin * powerAmp * flapSuppression;
-
-        // Base Wing Z Rotation (blend between boost flap and glide)
-        const baseWingLeftZ = THREE.MathUtils.lerp(powerLeftZ, glideLeftZ, this.glideWeight);
-        const baseWingRightZ = THREE.MathUtils.lerp(powerRightZ, glideRightZ, this.glideWeight);
-
-        // Flight wing angles
-        const flightWingLeftZ = THREE.MathUtils.lerp(baseWingLeftZ, -0.32, this.bulletTuck);
-        const flightWingRightZ = THREE.MathUtils.lerp(baseWingRightZ, 0.32, this.bulletTuck);
-
-        const bulletSweep = this.bulletTuck * 1.35;
-        const baseSweep = isBoosting ? 0.12 : 0.0;
-        const flightWingLeftY = THREE.MathUtils.lerp(-baseSweep, -bulletSweep, this.bulletTuck);
-        const flightWingRightY = THREE.MathUtils.lerp(baseSweep, bulletSweep, this.bulletTuck);
-
-        const normalAoA = pitchAngle * 0.12;
-        const bulletAoA = 0.15;
-        const flightWingLeftX = THREE.MathUtils.lerp(normalAoA, bulletAoA, this.bulletTuck);
-        const flightWingRightX = THREE.MathUtils.lerp(normalAoA, bulletAoA, this.bulletTuck);
-
-        const spanCompress = 1.0 - this.bulletTuck * 0.32;
-        const streamElongate = 1.0 + this.bulletTuck * 0.18;
-        const flightSpanX = spanCompress;
-        const flightSpanY = 1.0 - this.bulletTuck * 0.12;
-        const flightSpanZ = streamElongate;
-
-        // Ground resting wing pose: wings fold vertically down along flanks and sweep backwards
-        // leftWingPhysicsLift / rightWingPhysicsLift provide whole-wing terrain clearance
-        // leftWingPhysicsDrag / rightWingPhysicsDrag provide ground friction trailing sweep
-        const groundWingLeftZ = 0.48 + this.leftWingPhysicsLift;
-        const groundWingRightZ = -0.48 - this.rightWingPhysicsLift;
-        const groundWingLeftY = -0.62 - this.leftWingPhysicsDrag;
-        const groundWingRightY = 0.62 + this.rightWingPhysicsDrag;
-        const groundWingX = 0.18;
-        const groundSpanX = 1.0;
-        const groundSpanY = 1.0;
-        const groundSpanZ = 1.0;
-
-        this.leftWing.rotation.z = THREE.MathUtils.lerp(flightWingLeftZ, groundWingLeftZ, this.groundFoldWeight);
-        this.rightWing.rotation.z = THREE.MathUtils.lerp(flightWingRightZ, groundWingRightZ, this.groundFoldWeight);
-        this.leftWing.rotation.y = THREE.MathUtils.lerp(flightWingLeftY, groundWingLeftY, this.groundFoldWeight);
-        this.rightWing.rotation.y = THREE.MathUtils.lerp(flightWingRightY, groundWingRightY, this.groundFoldWeight);
-        this.leftWing.rotation.x = THREE.MathUtils.lerp(flightWingLeftX, groundWingX, this.groundFoldWeight);
-        this.rightWing.rotation.x = THREE.MathUtils.lerp(flightWingRightX, groundWingX, this.groundFoldWeight);
-
-        this.leftWing.scale.set(
-            THREE.MathUtils.lerp(flightSpanX, groundSpanX, this.groundFoldWeight),
-            THREE.MathUtils.lerp(flightSpanY, groundSpanY, this.groundFoldWeight),
-            THREE.MathUtils.lerp(flightSpanZ, groundSpanZ, this.groundFoldWeight)
+    setBreed(id) {
+        const b = BREEDS[id] || BREEDS[0];
+        if (this.breed === b) return;
+        if (this.rider) this.rig.remove(this.rider.group);
+        Rig.dispose(this.rig);
+        this.breed = b;
+        const { node, oval, sweep, paint } = Rig;
+        const skin = (this.skin = paint(b.scale, 0.18, 0.43));
+        const shield = (this.shield = paint(b.wing, 0.36, 0.33));
+        const sail = (this.sail = paint(b.wing, 0.09, 0.64));
+        sail.side = THREE.DoubleSide;
+        const glow = (this.glow = new THREE.MeshBasicMaterial({ color: b.eye }));
+        const ivory = (this.ivory = paint(0xf0d29a, 0.19)),
+            horn = (this.horn = paint(0x302233, 0.36, 0.36));
+        const dark = paint(0x100f1b);
+        const torso = this.rig,
+            g = b.girth;
+        sweep(
+            torso,
+            skin,
+            [
+                [0, 0.15, -2.9, 0.83, 0.91],
+                [0, 0.01, -1.64, 1.56 * g, 1.34],
+                [0, 0, -0.6, 1.52 * g, 1.23],
+                [0, 0.05, 0.57, 1.26 * g, 1.04],
+                [0, -0.06, 1.71, 1.36 * g, 1.11],
+                [0, 0, 2.86, 0.83, 0.77],
+            ],
+            18,
         );
-        this.rightWing.scale.copy(this.leftWing.scale);
-
-        // 5. 4 Articulated Quadruped Legs & Walking Gait
-        if (this.legs) {
-            const isGrounded = (locomotionMode === 'ground');
-            const moving = Math.abs(walkSpeed) > 0.4;
-
-            if (isGrounded && moving) {
-                this.walkCycle += delta * Math.abs(walkSpeed) * 0.28;
-
-                // Play footstep sound on step phase transition
-                if (this.groundFoldWeight > 0.6) {
-                    const stepIdx = Math.floor((this.walkCycle / Math.PI) * 2);
-                    if (stepIdx !== this.lastStepIdx) {
-                        this.lastStepIdx = stepIdx;
-                        if (window.soundSystem && window.soundSystem.playFootstep) {
-                            window.soundSystem.playFootstep();
-                        }
-                    }
-                }
-            }
-
-            const legKeys = ['fl', 'fr', 'rl', 'rr'];
-            for (let k = 0; k < legKeys.length; k++) {
-                const key = legKeys[k];
-                const leg = this.legs[key];
-                if (!leg) continue;
-
-                // Flight tucked angles (predatory bird / dragon flight tuck)
-                const flightRootX = leg.isFront ? 0.88 : 1.05;
-                const flightKneeX = leg.isFront ? -1.15 : -1.25;
-                const flightFootX = leg.isFront ? 0.45 : 0.50;
-                const flightRootZ = leg.side * (leg.isFront ? 0.16 : 0.22);
-                const groundRootZ = leg.side * (leg.isFront ? 0.12 : 0.15);
-
-                // Ground quadruped diagonal walk angles
-                // FL & RR in sync (phase 0), FR & RL in sync (phase PI)
-                const phase = (key === 'fl' || key === 'rr') ? 0 : Math.PI;
-                const cycle = this.walkCycle + phase;
-                const strideIntensity = moving ? Math.min(0.55, Math.abs(walkSpeed) * 0.032) * Math.sign(walkSpeed) : 0;
-                const liftIntensity = moving ? Math.max(0, -Math.sin(cycle)) * 0.35 : 0;
-                const stride = Math.sin(cycle) * strideIntensity;
-
-                let targetRootX, targetKneeX, targetFootX;
-                if (leg.isFront) {
-                    targetRootX = 0.22 + stride;
-                    targetKneeX = -0.55 + liftIntensity;
-                    targetFootX = 0.33 - stride * 0.5;
-                } else {
-                    targetRootX = -0.18 - stride;
-                    targetKneeX = 0.55 + liftIntensity;
-                    targetFootX = -0.37 + stride * 0.5;
-                }
-
-                // Smooth blend between flight tuck and ground standing/walking
-                leg.root.rotation.x = THREE.MathUtils.lerp(flightRootX, targetRootX, this.groundFoldWeight);
-                leg.root.rotation.z = THREE.MathUtils.lerp(flightRootZ, groundRootZ, this.groundFoldWeight);
-                leg.knee.rotation.x = THREE.MathUtils.lerp(flightKneeX, targetKneeX, this.groundFoldWeight);
-                leg.foot.rotation.x = THREE.MathUtils.lerp(flightFootX, targetFootX, this.groundFoldWeight);
+        for (let i = 0; i < 8; i++) {
+            const z = i * 0.57 - 2.3;
+            oval(torso, ivory, 0, -0.87 - 0.18 * Math.exp(-Math.pow(z + 1.6, 2)), z, g * (1.1 - 0.035 * i), 0.29, 0.48);
+        }
+        this.neck = node(torso, 0, 0.18, -1.97);
+        sweep(
+            this.neck,
+            skin,
+            [
+                [0, 0, 0.35, 1.27],
+                [0, 0.56, -1, 1.08],
+                [0, 1.43, -1.9, 0.82],
+                [0, 2.05, -2.52, 0.68],
+                [0, 2.2, -3.32, 0.62],
+            ],
+            16,
+        );
+        sweep(this.neck, ivory, [
+            [0, -0.86, 0.1, 0.68, 0.32],
+            [0, -0.35, -1.46, 0.62, 0.25],
+            [0, 0.93, -2.54, 0.42, 0.21],
+            [0, 1.69, -3.29, 0.35, 0.16],
+        ]);
+        for (let i = 0; i < 6; i++) {
+            const y = 1.09 + i * 0.3,
+                z = -i * 0.45;
+            sweep(this.neck, i % 2 ? horn : sail, [
+                [0, y - 0.26, z, 0.17, 0.32],
+                [0, y + 0.42, z + 0.34, 0.13, 0.2],
+                [0, y + 0.72, z + 0.72, 0.006],
+            ]);
+        }
+        // Paired overlapping throat scutes, with a different crest for each family.
+        for (const s of [-1, 1]) {
+            for (let i = 0; i < 5; i++) {
+                const x = s * (1.02 - 0.094 * i),
+                    y = 0.48 + i * 0.37,
+                    z = -0.94 - i * 0.47;
+                sweep(
+                    this.neck,
+                    shield,
+                    [
+                        [x * 0.85, y - 0.12, z - 0.35, 0.107, 0.07],
+                        [x, y, z, 0.14, 0.23],
+                        [x + s * 0.09, y + 0.29, z + 0.52, 0.007],
+                    ],
+                    7,
+                );
             }
         }
-
-        // 6. Body Aerodynamic Lift & Ground Walking Bob (%20 more lift bobbing)
-        const powerBob = Math.sin(this.flapPhase) * 0.22;
-        const autoFlapBob = -slowFlapStroke * 0.42 + Math.sin(this.airTime * 2.0) * 0.05;
-        const baseBob = THREE.MathUtils.lerp(powerBob, autoFlapBob, this.glideWeight);
-        const flightBodyY = THREE.MathUtils.lerp(baseBob, 0, this.bulletTuck * 0.7);
-        const groundBodyBob = Math.abs(Math.cos(this.walkCycle)) * 0.14 * Math.min(1.0, Math.abs(walkSpeed) * 0.06);
-        this.body.position.y = THREE.MathUtils.lerp(flightBodyY, groundBodyBob, this.groundFoldWeight);
-
-        // 7. Articulated Neck & Responsive Head
-        this.neckYaw = THREE.MathUtils.damp(this.neckYaw, rollAngle * 0.42 * (1.0 - this.bulletTuck * 0.6), 4.5, delta);
-        this.neckPitch = THREE.MathUtils.damp(this.neckPitch, -pitchAngle * 0.32 + (isAutoFlapping ? 0.04 : 0), 4.0, delta);
-
-        if (this.neckGroup) {
-            const groundNeckBob = Math.sin(this.walkCycle) * 0.08 * Math.min(1.0, Math.abs(walkSpeed) * 0.06);
-            const flightNeckPitch = this.neckPitch * 0.45 + Math.sin(this.airTime * 1.8) * 0.02;
-            const flightNeckPitchFinal = THREE.MathUtils.lerp(flightNeckPitch, 0.05, this.bulletTuck);
-            const groundNeckPitch = -0.12 + groundNeckBob;
-
-            this.neckGroup.rotation.y = this.neckYaw * 0.65;
-            this.neckGroup.rotation.x = THREE.MathUtils.lerp(flightNeckPitchFinal, groundNeckPitch, this.groundFoldWeight);
+        const h = (this.headGroup = node(this.neck, 0, 2.19, -3.07));
+        sweep(
+            h,
+            skin,
+            [
+                [0, 0, 0.72, 0.52, 0.56],
+                [0, 0.15, 0.07, 1, 0.92],
+                [0, 0.15, -0.86, 0.93, 0.71],
+                [0, 0.02, -1.54, 0.6, 0.4],
+                [0, 0.04, -2.37, 0.65, 0.37],
+                [0, -0.03, -2.73, 0.45, 0.22],
+            ],
+            16,
+        );
+        this.jaw = node(h, 0, -0.34, -0.43);
+        sweep(this.jaw, ivory, [
+            [0, 0, 0.22, 0.63, 0.32],
+            [0, -0.13, -0.84, 0.58, 0.23],
+            [0, -0.07, -1.86, 0.55, 0.17],
+            [0, 0.04, -2.23, 0.35, 0.07],
+        ]);
+        this.mouthPoint = node(h, 0, -0.31, -2.8);
+        this.wings = [];
+        this.legs = [];
+        for (const s of [-1, 1]) {
+            oval(h, dark, s * 0.855, 0.23, -0.93, 0.185, 0.26, 0.417).rotation.y = s * 0.42;
+            oval(h, glow, s * 0.948, 0.24, -0.99, 0.145, 0.164, 0.322).rotation.y = s * 0.42;
+            oval(h, dark, s * 1.072, 0.23, -1.01, 0.025, 0.14, 0.055);
+            oval(h, dark, s * 0.36, 0.31, -2.45, 0.13, 0.056, 0.16);
+            sweep(h, skin, [
+                [s * 0.5, 0.38, -1.49, 0.07],
+                [s * 0.91, 0.5, -0.88, 0.185],
+                [s * 1.27, 0.69, 0.18, 0.016],
+            ]);
+            for (let i = 0; i < 4; i++) {
+                const z = -2.32 + i * 0.37;
+                sweep(
+                    h,
+                    ivory,
+                    [
+                        [s * 0.48, -0.18, z, 0.093],
+                        [s * 0.5, -0.5 - 0.09 * (i % 2), z + 0.06, 0.003],
+                    ],
+                    6,
+                );
+            }
+            this.crown(s);
+            const cheek = oval(h, shield, s * 0.85, 0.02, -0.23, 0.175, 0.38, 0.64);
+            cheek.rotation.x = -0.32;
+            oval(h, ivory, s * 1.01, 0.07, -0.3, 0.045, 0.104, 0.12);
+            oval(h, ivory, s * 1.048, 0.32, -1.17, 0.052, 0.039, 0.056);
+            if (b.id === 7 || b.id === 4) {
+                for (let j = 0; j < 3; j++)
+                    sweep(h, sail, [
+                        [s * 0.77, 0.1 - j * 0.16, -0.4, 0.14],
+                        [s * 1.38, 0.21 - j * 0.3, 0.72, 0.22, 0.28],
+                        [s * (1.46 + j * 0.21), 0.21 - j * 0.51, 1.85, 0.005],
+                    ]);
+            }
+            if (b.id === 5 || b.id === 8) {
+                sweep(h, horn, [
+                    [s * 0.47, -0.34, -1.7, 0.18],
+                    [s * 0.71, -0.17, -2.31, 0.13],
+                    [s * 0.85, 0.44, -2.58, 0.002],
+                ]);
+                for (let i = 0; i < 3; i++)
+                    sweep(torso, horn, [
+                        [s * 1.38, 0.19, -1.37 + i, 0.32],
+                        [s * 2.24, 0.57, -0.73 + i, 0.15],
+                        [s * 2.55, 0.84, -0.07 + i, 0.003],
+                    ]);
+            }
+            for (let i = 0; i < 4; i++) {
+                oval(torso, skin, s * g * (1.26 - 0.05 * i), 0.25, -1.52 + i * 0.5, 0.35, 0.61, 0.63).rotation.x = 0.52;
+            }
+            this.wings.push(this.wing(s));
+            for (const front of [true, false]) {
+                const hip = node(torso, s * g * 1.06, -0.38, front ? -1.5 : 1.65);
+                const bend = front ? 0.38 : -0.48;
+                sweep(hip, skin, [
+                    [0, 0.27, 0, 0.51],
+                    [s * 0.16, -0.31, bend * 0.48, 0.46],
+                    [s * 0.24, -0.84, bend, 0.26],
+                ]);
+                const knee = node(hip, s * 0.24, -0.84, bend);
+                sweep(knee, skin, [
+                    [0, 0.1, 0, 0.265],
+                    [0, -0.37, -bend * 0.37, 0.22],
+                    [0, -0.68, -bend, 0.155],
+                ]);
+                const foot = node(knee, 0, -0.68, -bend);
+                oval(foot, skin, 0, -0.02, -0.14, 0.31, 0.18, 0.44);
+                for (let i = -1; i <= 1; i++)
+                    sweep(
+                        foot,
+                        horn,
+                        [
+                            [i * 0.16, 0, -0.28, 0.107],
+                            [i * 0.2, 0, -0.53, 0.077],
+                            [i * 0.24, -0.135, -0.75, 0.003],
+                        ],
+                        6,
+                    );
+                this.legs.push({ hip, knee, foot, front, s });
+            }
         }
-
-        // Head looks forward and tilts into turns
-        if (this.headGroup) {
-            this.headGroup.rotation.y = this.neckYaw * 0.35;
-            this.headGroup.rotation.x = THREE.MathUtils.lerp(-this.neckPitch * 0.25, -0.05, this.bulletTuck);
-        }
-
-        // Subtle jaw opening during dive or roar
-        if (this.jawGroup) {
-            const targetJaw = -Math.max(0.035, -pitchAngle * 0.32);
-            this.jawGroup.rotation.x = THREE.MathUtils.lerp(this.jawGroup.rotation.x, targetJaw, delta * 4);
-        }
-
-        // 8. Articulated Tail Kinematics & Ground Sway
-        this.tailPhase += delta * (3.5 + this.bulletTuck * 4.0);
-        const tailWaggleDamping = 1.0 - this.bulletTuck * 0.82;
-        for (let i = 0; i < this.tailSegments.length; i++) {
-            const phaseOffset = (i + 1) * 0.55;
-            const turnDrag = -rollAngle * (0.18 + i * 0.08) * (1.0 - this.bulletTuck * 0.5);
-            const pitchLag = -pitchAngle * (0.10 + i * 0.04) * (1.0 - this.bulletTuck * 0.5);
-            const wave = Math.sin(this.tailPhase - phaseOffset) * (0.15 + i * 0.02) * tailWaggleDamping;
-
-            const groundTailSway = Math.sin(this.walkCycle - phaseOffset * 0.8) * 0.12 * Math.min(1.0, Math.abs(walkSpeed) * 0.06);
-            const flightTailY = wave * (1.0 - this.glideWeight * 0.4) + turnDrag;
-
-            this.tailSegments[i].rotation.y = THREE.MathUtils.lerp(flightTailY, groundTailSway + turnDrag, this.groundFoldWeight);
-            this.tailSegments[i].rotation.x = THREE.MathUtils.lerp(
-                Math.cos(this.tailPhase - phaseOffset) * 0.05 * tailWaggleDamping + pitchLag,
-                -0.08,
-                this.groundFoldWeight
+        this.tail = [];
+        let pivot = torso;
+        for (let i = 0; i < b.length; i++) {
+            const k = 1 - i / b.length,
+                r = 0.74 * k + 0.105;
+            pivot = node(pivot, 0, 0, i ? 0.93 : 2.48);
+            sweep(pivot, skin, [
+                [0, 0, -0.14, r],
+                [0, 0, 0.51, r - 0.026],
+                [0, 0, 1.05, r - 0.74 / b.length],
+            ]);
+            sweep(
+                pivot,
+                i % 3 ? horn : glow,
+                [
+                    [0, r * 0.72, 0.11, 0.16 * k + 0.04, 0.23 * k + 0.04],
+                    [0, r + 0.34 * k, 0.47, 0.082 * k],
+                    [0, r + 0.6 * k, 0.85, 0.004],
+                ],
+                7,
             );
+            const style = b.id;
+            if (i > 1 && (style === 1 || style === 8 || style === 3 || style === 7)) {
+                for (const s of [-1, 1]) {
+                    const size = (style === 8 ? 1.4 : style === 1 ? 1.12 : 0.9) * k;
+                    const fin = style === 7 || style === 3;
+                    sweep(
+                        pivot,
+                        fin ? sail : style === 8 ? horn : ivory,
+                        [
+                            [s * r * 0.58, 0, 0, 0.14],
+                            [s * (r + size * 0.46), size * 0.31, 0.57, fin ? 0.28 : 0.13, 0.12],
+                            [s * (r + size), fin ? 0.03 : size * 0.7, 1.27, 0.005],
+                        ],
+                        7,
+                    );
+                }
+            }
+            if (style === 5 && i === b.length - 1) {
+                oval(pivot, horn, 0, 0, 1.23, 0.86, 0.77, 1.09);
+                for (let j = 0; j < 6; j++) {
+                    const a = (j * Math.PI) / 3;
+                    sweep(pivot, ivory, [
+                        [0.66 * Math.cos(a), 0.66 * Math.sin(a), 1.12, 0.22],
+                        [1.34 * Math.cos(a), 1.34 * Math.sin(a), 1.4, 0.003],
+                    ]);
+                }
+            }
+            if (style === 6 || style === 9) {
+                const band = Rig.mesh(
+                    pivot,
+                    new THREE.TorusGeometry(r, 0.037, 5, 16),
+                    style === 6 ? glow : ivory,
+                    0,
+                    0,
+                    0.05,
+                );
+                band.scale.y = 0.99;
+            }
+            this.tail.push(pivot);
         }
-
-        // 9. Rider Animation in Smooth Sync
-        if (this.rider) {
-            const effectiveFlapSin = THREE.MathUtils.lerp(
-                powerFlapSin * (1.0 - this.bulletTuck * 0.8),
-                slowFlapStroke * 1.4 + Math.sin(this.airTime * 2.0) * 0.08,
-                this.glideWeight
-            );
-            const riderGroundedBounce = Math.sin(this.walkCycle * 2) * 0.4 * Math.min(1.0, Math.abs(walkSpeed) * 0.05);
-            const blendedPitch = THREE.MathUtils.lerp(pitchAngle, 0, this.groundFoldWeight);
-            const blendedRoll = THREE.MathUtils.lerp(rollAngle, 0, this.groundFoldWeight);
-            const blendedFlap = THREE.MathUtils.lerp(effectiveFlapSin, riderGroundedBounce, this.groundFoldWeight);
-            this.rider.update(delta, speedRatio, blendedFlap, blendedPitch, blendedRoll, this.groundFoldWeight || 0);
-        }
-
-        // 10. Wing Ground Collision & Dynamic Drag Physics Simulation ("Yerde sürünsün fizik motoruyla")
-        // Havuzu sıfırla (tahsis etmeden): slotlar used=false olur
-        for (let k = 0; k < this.wingGroundContacts.length; k++) {
-            this.wingGroundContacts[k].used = false;
-        }
-        this.updateWingGroundPhysics(this.leftWing, 1, delta, walkSpeed, activeTerrain);
-        this.updateWingGroundPhysics(this.rightWing, -1, delta, walkSpeed, activeTerrain);
+        if (b.id !== 5)
+            for (const s of [-1, 1])
+                sweep(pivot, sail, [
+                    [0, 0, 0.4, 0.135, 0.11],
+                    [s * 0.54, 0, 1.29, 0.46, 0.09],
+                    [s * (b.id === 7 ? 1.91 : 1), 0.09, 2.34, 0.005],
+                ]);
+        if (this.rider) this.setRider(this.rider);
+        this.update(0, 0, false, 0, 0, false, 0, 'ground');
     }
 
+    crown(s) {
+        const h = this.headGroup,
+            id = this.breed.id;
+        const spike = (rows, mat = this.ivory) =>
+            Rig.sweep(
+                h,
+                mat,
+                rows.map(([x, y, z, r]) => [x * s, y, z, r]),
+                8,
+            );
+        const base = [0.56, 0.57, 0.02, 0.285];
+        const tip = (x, y, z) => [x, y, z, 0.005];
+        switch (id) {
+            case 0:
+                spike([base, [1.12, 1.09, 1.09, 0.18], tip(1.21, 1.98, 2.03)]);
+                break;
+            case 1:
+                for (let i = 0; i < 4; i++)
+                    spike([base, tip(0.65 + i * 0.42, 2.52 - i * 0.41, 0.8 + i * 0.3)], i % 2 ? this.glow : this.ivory);
+                break;
+            case 2:
+                spike([base, [1.36, 1.1, 0.97, 0.18], [0.95, 1.3, 1.12, 0.14], tip(1.85, 2.09, 2.13)], this.glow);
+                break;
+            case 3:
+                spike([base, [1.08, 1.28, 0.6, 0.18], tip(1.7, 2.47, 0.91)]);
+                for (let i = 0; i < 3; i++)
+                    spike([
+                        [0.89 + i * 0.21, 1 + i * 0.39, 0.4 + i * 0.18, 0.127],
+                        tip(1.73 + i * 0.19, 1.47 + i * 0.49, 0.5),
+                    ]);
+                break;
+            case 4:
+                for (let i = 0; i < 3; i++)
+                    spike(
+                        [[0.81, 0.63 - i * 0.23, 0, 0.21], tip(1.32 + i * 0.34, 1.12 - i * 0.38, 3.24 - i * 0.71)],
+                        i ? this.sail : this.ivory,
+                    );
+                break;
+            case 5:
+                spike(
+                    [
+                        base,
+                        [1.21, 1, 0.43, 0.41],
+                        [1.71, 0.46, 0.43, 0.34],
+                        [1.68, -0.15, -0.36, 0.23],
+                        tip(1.27, 0.34, -0.78),
+                    ],
+                    this.horn,
+                );
+                break;
+            case 6:
+                for (let i = 0; i < 5; i++)
+                    spike([base, tip(0.24 + i * 0.42, 2.06 - 0.086 * i * i, 0.61)], i === 2 ? this.glow : this.ivory);
+                break;
+            case 7:
+                spike([[0.75, 0.35, -1, 0.18], [1.82, 0.16, -1.72, 0.07], tip(2.93, 0.73, -0.17)]);
+                spike([base, tip(1.02, 0.9, 2.18)], this.sail);
+                break;
+            case 8:
+                for (let i = 0; i < 4; i++)
+                    spike([[0.76, 0.48 - i * 0.2, 0, 0.235], tip(2.25 - i * 0.21, 1.52 - i * 0.69, 0.84)], this.horn);
+                break;
+            case 9:
+                spike([base, [1.31, 1.21, 0.48, 0.21], [1.05, 1.94, 0.49, 0.15], tip(0.21, 2.43, 0.18)]);
+                break;
+        }
+    }
+
+    wing(s) {
+        const { node, sweep, cloth } = Rig;
+        const mount = node(this.rig, s * 1.02, 0.54, -1.34);
+        mount.scale.x = s * this.breed.span;
+        const root = node(mount);
+        const wrist = node(root, 3.64, 0.46, -0.92);
+        sweep(root, this.skin, [
+            [0, 0, 0, 0.53],
+            [1.62, 0.18, -0.25, 0.4],
+            [3.64, 0.46, -0.92, 0.29],
+        ]);
+        sweep(wrist, this.ivory, [
+            [0, 0, 0, 0.26],
+            [0.14, 0.33, -0.42, 0.16],
+            [0.1, 0.67, -0.8, 0.003],
+        ]);
+        const fingers = [
+            [8.46, 0, 1.25],
+            [7.04, -0.43, 4.73],
+            [4.26, -0.69, 6.26],
+            [1.18, -0.73, 6.16],
+            [-1.66, -0.6, 4.84],
+        ];
+        const id = this.breed.id;
+        // Narrow swept wings for speed, rounded fans for lift and scalloped fins for water.
+        const depth = [1, 1.11, 0.68, 1.18, 0.75, 1.2, 1.05, 0.9, 0.85, 1.11][id];
+        fingers.forEach((p, i) => {
+            p[2] *= depth;
+            if (id === 2 || id === 4) p[2] += Math.max(0, 3 - i) * 0.63;
+            if (id === 3 || id === 6) p[0] += Math.sin((i * Math.PI) / 4) * 0.89;
+            if (id === 8 || id === 1) p[1] += i % 2 ? 0.48 : -0.18;
+        });
+        const panels = [];
+        fingers.forEach(([x, y, z], i) => {
+            sweep(
+                wrist,
+                this.skin,
+                [
+                    [0, 0, 0, i ? 0.145 : 0.275],
+                    [x * 0.54, y * 0.54 + 0.18, z * 0.54, i ? 0.086 : 0.17],
+                    [x, y, z, 0.021],
+                ],
+                7,
+            );
+            const extension = [0.36, 1.07, 0.76, 0.31, 0.95, 0.37, 0.57, 0.48, 1.08, 0.47][id];
+            sweep(
+                wrist,
+                id === 2 || id === 6 ? this.glow : this.ivory,
+                [
+                    [x * 0.97, y, z * 0.97, 0.07],
+                    [x + x * 0.13 * extension, y + 0.19, z + z * 0.14 * extension, 0.005],
+                ],
+                6,
+            );
+            if (i) panels.push(cloth(wrist, this.sail, 8, 10));
+        });
+        const inner = cloth(root, this.sail, 6, 6);
+        return (fold, beat, t, bank, dive) => {
+            root.rotation.set(
+                0.07 * fold,
+                -1.14 * fold - 0.32 * dive,
+                fold * 0.68 + (1 - fold) * (0.13 + beat * 0.7 + s * bank * 0.21),
+                'YXZ',
+            );
+            wrist.rotation.set(
+                -0.06,
+                -0.47 * fold - 0.18 * dive,
+                -1.24 * fold + (1 - fold) * 0.42 * Math.sin(t - 1.09),
+                'YXZ',
+            );
+            wrist.scale.set(1 - fold * 0.43, 1, 1 - fold * 0.58);
+            const end = new THREE.Vector3(...fingers[4])
+                .multiply(wrist.scale)
+                .applyQuaternion(wrist.quaternion)
+                .add(wrist.position);
+            inner((u, v) => [
+                3.64 * u + v * u * (end.x - 3.64),
+                u * (0.46 + v * (end.y - 0.46)) - 0.35 * v * (1 - u),
+                -0.92 * u + v * (u * (end.z + 0.92) + (1 - u) * 3.15),
+            ]);
+            panels.forEach((panel, i) => {
+                const a = fingers[i],
+                    b = fingers[i + 1];
+                panel((u, v) => {
+                    const arc = Math.sin(u * Math.PI),
+                        f = v * (1 - (id === 8 ? 0.24 : id === 3 ? 0.035 : 0.105) * v * v * arc);
+                    return [
+                        (a[0] + u * (b[0] - a[0])) * f,
+                        (a[1] + u * (b[1] - a[1])) * f + Math.sin(Math.PI * f) * (0.18 + arc * (0.33 + beat * 0.16)),
+                        (a[2] + u * (b[2] - a[2])) * f,
+                    ];
+                });
+            });
+        };
+    }
     setRider(rider) {
-        if (this.rider) {
-            this.group.remove(this.rider.group);
-        }
         this.rider = rider;
-        if (rider) {
-            this.group.add(rider.group);
-            // Süvari sırtın ÜSTÜNDE oturur (gövde yarıçapı ~1.1 sırt hizası)
-            rider.group.position.set(0, 1.28, 0.25);
+        this.rig.add(rider.group);
+        rider.group.position.set(0, 1.14, 0.04);
+    }
+    setCustomization({ type, scale, wing, eye }) {
+        if (Number.isInteger(type) && BREEDS[type]) this.setBreed(type);
+        if (scale != null) this.skin.color.setHex(scale);
+        if (wing != null) {
+            this.sail.color.setHex(wing);
+            this.shield.color.setHex(wing);
         }
+        if (eye != null) this.glow.color.setHex(eye);
     }
-
-    getMouthWorldPosition(out) {
-        if (this.mouthPoint) {
-            this.mouthPoint.updateMatrixWorld(true);
-            const pos = out || new THREE.Vector3();
-            this.mouthPoint.getWorldPosition(pos);
-            return pos;
+    flashHit() {
+        this.hit = 0.26;
+    }
+    update(dt, speed, boost, bank, pitch, flap, progress, mode, walk = 0) {
+        const { sin, cos, abs } = Math;
+        const t = (this.time += dt),
+            ground = mode === 'ground';
+        this.fold = THREE.MathUtils.damp(this.fold, ground ? 1 : 0, 5.7, dt);
+        const f = this.fold,
+            run = f * Math.min(1, abs(walk) / 8);
+        this.stride += walk * dt * 1.04;
+        this.flapPhase += dt * (boost ? 8.2 : flap ? 5.6 : 1.65);
+        const targetPower = boost || flap || (!ground && f > 0.12) ? 1 : 0.16;
+        this.power = THREE.MathUtils.damp(this.power ?? 0.16, targetPower, 5, dt);
+        const power = this.power;
+        const beat = sin(this.flapPhase) * power;
+        this.rig.position.y = 0.027 * sin(t * 2.3) + abs(sin(this.stride)) * 0.074 * run - 0.25 * beat * (1 - f);
+        this.rig.rotation.x = 0.025 * sin(2 * t) + beat * 0.045 * (1 - f);
+        this.neck.rotation.set(
+            0.042 * cos(t * 2.3) + 0.1 * f - 0.13 * beat * (1 - f),
+            0.145 * f * sin(t * 0.89) - bank * 0.22,
+            bank * 0.12,
+        );
+        this.headGroup.rotation.set(-this.neck.rotation.x + 0.018 * sin(t * 3), -0.42 * this.neck.rotation.y, bank * 0.1);
+        this.jaw.rotation.x = -0.052 - 0.41 * this.roar;
+        this.roar = Math.max(0, this.roar - dt * 3);
+        this.hit = Math.max(0, this.hit - dt);
+        this.skin.emissive.setRGB(this.hit * 3, 0, 0);
+        this.wings.forEach((pose) => pose(f, beat, this.flapPhase, bank, Math.max(0, -pitch)));
+        for (const { hip, knee, foot, front, s } of this.legs) {
+            const phase = this.stride + (front ? 0 : Math.PI) + (s === 1 ? 0 : Math.PI);
+            const lift = run * Math.max(0, cos(phase));
+            hip.rotation.x = 0.61 * run * sin(phase) - (1 - f) * 1.48 + 0.35 * lift;
+            knee.rotation.x = -0.85 * lift + (1 - f) * 0.86;
+            foot.rotation.x = -hip.rotation.x - knee.rotation.x - (1 - f) * 1.36;
+            // Absorb idle chest motion at the ankle while the paw is planted.
+            foot.position.y = -0.68 - this.rig.position.y * f * (1 - lift) - 0.022 * f;
         }
-        return (out || new THREE.Vector3()).copy(this.group.position);
+        this.tail.forEach((joint, i) => {
+            joint.rotation.y =
+                0.084 * sin(t * (2.1 - f * 0.9) - i * 0.41) + bank * 0.097 + run * 0.06 * cos(this.stride - i * 0.46);
+            joint.rotation.x = 0.033 * cos(3 * t - i * 0.47) + 0.039 * pitch + (i === 0 ? 0.12 * f : -0.021 * f);
+        });
+        this.rider?.update(dt, speed, beat, pitch, bank, f);
     }
-
-    getForwardDirection(out) {
-        const dir = out || new THREE.Vector3();
-        dir.set(0, 0, -1);
-        dir.applyQuaternion(this.group.quaternion);
-        return dir.normalize();
+    getMouthWorldPosition(out = new THREE.Vector3()) {
+        return this.mouthPoint.getWorldPosition(out);
     }
-
-    // Exact forward direction ray that the dragon's head/snout is facing in world space
-    getHeadForwardDirection(out) {
-        if (!this.headGroup) return this.getForwardDirection(out);
-        this.headGroup.updateMatrixWorld(true);
-        const headWorldQuat = _Q_HEAD || new THREE.Quaternion();
-        this.headGroup.getWorldQuaternion(headWorldQuat);
-        const dir = out || new THREE.Vector3();
-        dir.set(0, 0, -1);
-        dir.applyQuaternion(headWorldQuat);
-        return dir.normalize();
+    getForwardDirection(out = new THREE.Vector3()) {
+        return out.set(0, 0, -1).applyQuaternion(this.group.quaternion);
     }
-
-    // 3D aim point along the invisible ray projected from dragon's mouth
-    // (paylaşılan temp döner; çağıran klonlamalı — updateCrosshair öyle yapar)
+    getHeadForwardDirection(out = new THREE.Vector3()) {
+        return this.headGroup.getWorldDirection(out).negate();
+    }
     getHeadAimPoint(distance = 160) {
-        const mouthPos = this.getMouthWorldPosition(_V_MOUTH);
-        const headFwd = this.getHeadForwardDirection(_V_FWD);
-        return mouthPos.add(headFwd.multiplyScalar(distance));
+        return this.getMouthWorldPosition().addScaledVector(this.getHeadForwardDirection(), distance);
     }
 }
-
-window.Dragon = Dragon;

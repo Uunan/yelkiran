@@ -91,7 +91,7 @@
         </div>
 
         <!-- Bottom: Health & Turbo Bars & Controls -->
-        <div id="challenge" hidden></div><div class="hud-bottom">
+        <button id="ultimate" type="button"><kbd>Q</kbd><span></span></button><div id="challenge" hidden></div><div class="hud-bottom">
             <div class="gauge-container">
                 <div class="bar-wrapper">
                     <span class="bar-tag">Can</span>
@@ -116,6 +116,13 @@
     <div id="start-screen" class="studio-overlay hidden">
         <div class="customizer-sidebar">
             <header><img src="wing.svg" alt="" width="54"><h1 class="screen-title">Yelkıran</h1></header>
+            <section class="cust-card">
+                <label class="cust-heading" for="breed">Ejderha türü</label>
+                <div class="chooser"><button id="prev" aria-label="Önceki tür"><svg class="glyph" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+                <select id="breed"></select>
+                <button id="next" aria-label="Sonraki tür"><svg class="glyph" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></div>
+                <div class="ability"><strong id="skill"></strong><p id="effect"></p></div>
+            </section>
             <!-- Süvari Özelleştirme -->
             <div class="cust-card">
                 <div class="cust-heading">Süvari</div>
@@ -139,6 +146,8 @@
                     </div>
                 </div>
 
+            </div>
+            <details class="palette"><summary>Renkleri düzenle</summary><div class="cust-card">
                 <div class="cust-row">
                     <span class="cust-label">Zırh</span>
                     <div class="palette-swatches" id="rider-armor-palette">
@@ -160,12 +169,6 @@
                         <button type="button" class="color-swatch" data-color="111827" style="background: #111827;" title="Gece Siyahı" aria-label="Gece Siyahı"></button>
                     </div>
                 </div>
-            </div>
-
-            <!-- Ejderha Özelleştirme -->
-            <div class="cust-card">
-                <div class="cust-heading">Ejderha</div>
-
                 <div class="cust-row">
                     <span class="cust-label">Pul</span>
                     <div class="palette-swatches" id="dragon-scale-palette">
@@ -199,10 +202,13 @@
                 </div>
             </div>
 
+            </details>
             <div class="cust-card">
               <label class="cust-heading" for="route">Uçuş</label>
               <select id="route"><option value="free">Serbest uçuş</option><option value="sprint">Zamana karşı · 1 km</option><option value="rings">Halka avı · 5 halka</option></select>
               <p id="route-note"></p>
+              <div class="cust-row"><label for="light">Gökyüzü</label>
+              <select id="light"><option value="auto">Gün döngüsü</option><option value="dawn">Gün doğumu</option><option value="noon">Öğle</option><option value="dusk">Gün batımı</option><option value="night">Gece</option></select></div>
             </div>
             <button id="start-btn" class="btn-primary">Uçuşa başla <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
         </div>
@@ -226,7 +232,7 @@
     <div id="pause-screen" class="screen-overlay hidden">
         <div class="screen-card glass-panel">
             <h1 class="screen-title">DURAKLATILDI</h1>
-            <p class="screen-subtitle">W / S &nbsp; Tırman ve dal<br>A / D &nbsp; Dönüş<br>Boşluk &nbsp; Kalkış ve turbo<br>E &nbsp; Ateş &nbsp; · &nbsp; M &nbsp; Ses</p>
+            <p class="screen-subtitle">W / S &nbsp; Tırman ve dal<br>A / D &nbsp; Dönüş<br>Boşluk &nbsp; Kalkış ve turbo<br>E &nbsp; Ateş &nbsp; · &nbsp; M &nbsp; Ses &nbsp; · &nbsp; Q &nbsp; Ulti</p>
             <button id="resume-btn" class="btn-primary">Uçuşa dön</button><button class="exit" onclick="location.reload()">Ana menü</button>
         </div>
     </div>
@@ -252,6 +258,10 @@
 
     <!-- Game Modules -->
     <script src="js/audio.js"></script>
+    <script src="js/rig.js"></script>
+    <script src="js/forest.js"></script>
+    <script src="js/weather.js"></script>
+    <script src="js/ultimate.js"></script>
     <script src="js/terrain.js"></script>
     <script src="js/rider.js"></script>
     <script src="js/dragon.js"></script>

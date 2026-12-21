@@ -38,6 +38,25 @@ class SoundSystem {
         }
     }
 
+    playUltimate(id) {
+        if(!this.initialized || this.isMuted) return;
+        const ctx=this.ctx;
+        const root=[83,294,124,220,146,61,329,110,98,246][id];
+        const descending=[0,5,7,8].includes(id);
+        [1,1.5,2,3].forEach((ratio,i)=>{
+            const t=ctx.currentTime+.058*i;
+            const osc=ctx.createOscillator(), gain=ctx.createGain();
+            osc.type=descending?'triangle':'sine';
+            osc.frequency.setValueAtTime(root*ratio,t);
+            osc.frequency.exponentialRampToValueAtTime(root*ratio*(descending?.4:1.5),t+.54);
+            gain.gain.setValueAtTime(.001,t);
+            gain.gain.exponentialRampToValueAtTime(.19/(1+i*.3),t+.044);
+            gain.gain.exponentialRampToValueAtTime(.001,t+1.22);
+            osc.connect(gain).connect(this.masterGain);
+            osc.start(t); osc.stop(t+1.25);
+        });
+    }
+
     prebakeBuffers() {
         if (!this.ctx) return;
         const sr = this.ctx.sampleRate;
