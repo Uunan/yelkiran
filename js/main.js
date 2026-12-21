@@ -644,9 +644,11 @@ class Game {
         if (ulti) hand = 0;
         else if (hand !== 1 && hand !== -1) hand = this.nextHand *= -1;
         const col = BREEDS[type].flame;
-        const sid = shotId || (shooterId + '_s' + (++this._shotSeq || (this._shotSeq = 1)).toString(36));
+        const sid =
+            shotId ||
+            shooterId + '_s' + (++this._shotSeq || (this._shotSeq = 1)).toString(36) + Math.random().toString(36).slice(2, 5);
         fb.shotId = sid;
-        fb.launch(origin, direction, dragonSpeed, shooterId, shooterName, col, hand, type, ulti);
+        fb.launch(origin, direction, dragonSpeed, shooterId, shooterName, col, hand, type, ulti, sid);
         if (shooterId === this.multiplayer.localId && origin.distanceToSquared(this.dragon.group.position) < 625) {
             this.muzzle.color.setHex(col);
             this.muzzle.intensity = ulti ? 6.5 : 5;
@@ -669,15 +671,15 @@ class Game {
         }
     }
 
-    explodeFireball(pos, colorHex, hitType = 'ground') {
+    explodeFireball(pos, colorHex, hitType = 'ground', breedType = 0) {
         const col = colorHex || 0xff5500;
 
-        // 1. Play Explosion Sound (zero latency pre-baked buffer)
+        // 1. Play Explosion Sound (zero latency pre-baked buffer + breed elemental tint)
         if (window.soundSystem) {
             if (hitType === 'tree' && window.soundSystem.playTreeExplosion) {
-                window.soundSystem.playTreeExplosion();
+                window.soundSystem.playTreeExplosion(breedType);
             } else {
-                window.soundSystem.playFireballExplosion();
+                window.soundSystem.playFireballExplosion(breedType);
             }
         }
 
@@ -1135,7 +1137,7 @@ class Game {
         // A. Tree Collision Detection & Demolition ("Ateş topları ağaçları patlatabilsin")
         const hitTree = this.terrain ? this.terrain.checkTreeHit(pos, 3.8) : null;
         if (hitTree) {
-            this.explodeFireball(pos, fb.color, 'tree');
+            this.explodeFireball(pos, fb.color, 'tree', fb.type);
             this.terrain.destroyTree(hitTree, pos, fb.color);
             this.spawnTreeExplosionSplinters(hitTree.position, hitTree.userData.height, fb.color);
             if(fb.shooterId===this.multiplayer.localId) this.addScore(this.TREE_POINTS, 'Ağaç vuruldu', 'tree');
@@ -1149,7 +1151,7 @@ class Game {
         const effectiveFloor = Math.max(this.terrain.seaLevel, groundY);
         if (pos.y <= effectiveFloor + 1.4) {
             const isWater = (groundY < this.terrain.seaLevel - 0.4);
-            this.explodeFireball(pos, fb.color, isWater ? 'water' : 'ground');
+            this.explodeFireball(pos, fb.color, isWater ? 'water' : 'ground', fb.type);
 
             if (!isWater) {
                 // Dynamic crater erosion and vertex scorching!
@@ -1179,7 +1181,7 @@ class Game {
             const ring = this.terrain.rings[r];
             if (!ring.collected && ring.crystal && pos.distanceToSquared(ring.mesh.position) < 196) {
                 if(fb.shooterId===this.multiplayer.localId) this.collectRing(ring, true);
-                this.explodeFireball(pos, fb.color, 'air');
+                this.explodeFireball(pos, fb.color, 'air', fb.type);
                 fb.active = false;
                 fb.group.visible = false;
                 hitRing = true;
@@ -1193,7 +1195,7 @@ class Game {
             let hitDragon = false;
             for (const remote of this.multiplayer.remotePlayers.values()) {
                 if (pos.distanceToSquared(remote.dragon.group.position) < remote.dragon.hitRadiusSq) {
-                    this.explodeFireball(pos, fb.color, 'dragon');
+                    this.explodeFireball(pos, fb.color, 'dragon', fb.type);
                     fb.active = false;
                     fb.group.visible = false;
                     remote.dragon.flashHit();
@@ -1220,7 +1222,7 @@ class Game {
             if (hitDragon) return;
         } else {
             if (pos.distanceToSquared(this.dragon.group.position) < this.dragon.hitRadiusSq) {
-                this.explodeFireball(pos, fb.color, 'dragon');
+                this.explodeFireball(pos, fb.color, 'dragon', fb.type);
                 fb.active = false;
                 fb.group.visible = false;
                 if (!this.multiplayer || this.multiplayer.markShotProcessed(fb.shotId)) {
@@ -1866,7 +1868,7 @@ class Game {
             const projSpeed = (this.locomotionMode === 'ground') ? 95 : this.speed;
             this.shootFireball(mouthPos, fwd, projSpeed, this.multiplayer.localId, this.riderName, this.dragonColors.eye, true);
 
-            if (window.soundSystem) window.soundSystem.playFireballLaunch();
+            if (window.soundSystem) window.soundSystem.playFireballLaunch(this.dragon.breed.id, false);
         }
 
         // ==========================================

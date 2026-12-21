@@ -146,107 +146,219 @@ class SoundSystem {
         osc.stop(now + 0.26);
     }
 
-    // Fireball Launch Sound (Ateş Topu fırlatma sesi - pre-baked zero latency)
-    playFireballLaunch() {
+    // Breed-specific elemental shot launch synthesizer + natural per-shot acoustic variation (10 distinct timbres)
+    playFireballLaunch(type = 0, ulti = false) {
+        const id = Number.isInteger(type) && type >= 0 && type < 10 ? type : 0;
+        const pitchRand = 0.91 + Math.random() * 0.19;
+        const durRand = 0.9 + Math.random() * 0.22;
+        const filterRand = 0.88 + Math.random() * 0.25;
+        // Expose lightweight acoustic descriptor so tests can verify per-breed & per-shot uniqueness even when muted/headless
+        const profiles = [
+            { tag: 'flame_roar', wave: 'sawtooth', f0: 265, f1: 58, nf0: 780, nf1: 190, fType: 'bandpass', q: 1.4, dur: 0.29 },
+            { tag: 'frost_lance', wave: 'triangle', f0: 1520, f1: 890, nf0: 3200, nf1: 1450, fType: 'highpass', q: 4.2, dur: 0.24 },
+            { tag: 'storm_zap', wave: 'square', f0: 1940, f1: 135, nf0: 2700, nf1: 850, fType: 'highpass', q: 3.1, dur: 0.16 },
+            { tag: 'leaf_twang', wave: 'triangle', f0: 360, f1: 172, nf0: 1250, nf1: 580, fType: 'bandpass', q: 2.8, dur: 0.26 },
+            { tag: 'wind_vortex', wave: 'sine', f0: 390, f1: 680, nf0: 440, nf1: 1320, fType: 'bandpass', q: 6.5, dur: 0.34 },
+            { tag: 'magma_mortar', wave: 'sine', f0: 118, f1: 29, nf0: 340, nf1: 72, fType: 'lowpass', q: 1.8, dur: 0.4 },
+            { tag: 'solar_laser', wave: 'sine', f0: 2450, f1: 410, nf0: 2100, nf1: 950, fType: 'bandpass', q: 5.2, dur: 0.23 },
+            { tag: 'tidal_jet', wave: 'sine', f0: 310, f1: 145, nf0: 540, nf1: 1160, fType: 'bandpass', q: 4.4, dur: 0.33 },
+            { tag: 'thorn_whip', wave: 'sawtooth', f0: 240, f1: 520, nf0: 2600, nf1: 420, fType: 'bandpass', q: 3.4, dur: 0.22 },
+            { tag: 'lunar_chime', wave: 'sine', f0: 660, f1: 515, nf0: 1750, nf1: 920, fType: 'bandpass', q: 3.8, dur: 0.35 },
+        ];
+        const prof = profiles[id];
+        this.lastLaunchSignature = {
+            id,
+            tag: prof.tag,
+            wave: prof.wave,
+            startHz: prof.f0 * pitchRand,
+            filterHz: prof.nf0 * filterRand,
+            duration: prof.dur * durRand,
+        };
+
         if (!this.initialized || this.isMuted || !this.masterGain) return;
         const now = this.ctx.currentTime;
+        const dur = prof.dur * durRand * (ulti ? 1.15 : 1);
+        const fStart = Math.max(24, prof.f0 * pitchRand);
+        const fEnd = Math.max(20, prof.f1 * pitchRand);
 
-        // Low whoosh oscillator
+        // 1. Primary elemental tone oscillator
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
-
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(280, now);
-        osc.frequency.exponentialRampToValueAtTime(60, now + 0.28);
-
-        gain.gain.setValueAtTime(0.45, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-
-        // Noise crackle burst using pre-baked buffer
-        const noise = this.ctx.createBufferSource();
-        noise.buffer = this.launchNoiseBuffer || this.windNode.buffer;
-
-        const filter = this.ctx.createBiquadFilter();
-        filter.type = 'bandpass';
-        filter.frequency.setValueAtTime(700, now);
-        filter.frequency.exponentialRampToValueAtTime(200, now + 0.25);
-
-        const noiseGain = this.ctx.createGain();
-        noiseGain.gain.setValueAtTime(0.4, now);
-        noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-
-        noise.connect(filter);
-        filter.connect(noiseGain);
-        noiseGain.connect(this.masterGain);
-
+        osc.type = prof.wave;
+        osc.frequency.setValueAtTime(fStart, now);
+        if (id === 4) {
+            // Bora: swirling rise-then-dive cyclone whistle
+            osc.frequency.exponentialRampToValueAtTime(fEnd * 1.18, now + dur * 0.48);
+            osc.frequency.exponentialRampToValueAtTime(fStart * 0.65, now + dur);
+        } else if (id === 8) {
+            // Diken: taut coil followed by sharp supersonic whip-crack drop
+            osc.frequency.exponentialRampToValueAtTime(fEnd, now + 0.045);
+            osc.frequency.setValueAtTime(2650 * pitchRand, now + 0.048);
+            osc.frequency.exponentialRampToValueAtTime(260 * pitchRand, now + dur);
+        } else {
+            osc.frequency.exponentialRampToValueAtTime(fEnd, now + dur);
+        }
+        const mainVol = [0.42, 0.28, 0.24, 0.38, 0.28, 0.56, 0.34, 0.34, 0.33, 0.3][id];
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(mainVol, now + (id === 2 || id === 6 ? 0.006 : 0.016));
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
         osc.connect(gain);
         gain.connect(this.masterGain);
-
         osc.start(now);
-        osc.stop(now + 0.3);
-        noise.start(now);
-        noise.stop(now + 0.25);
+        osc.stop(now + dur + 0.02);
+
+        // 2. Breed-specific harmonic / FM / LFO layer for unmistakable character
+        if ([1, 2, 5, 6, 7, 9].includes(id)) {
+            const sub = this.ctx.createOscillator();
+            const subG = this.ctx.createGain();
+            if (id === 1) {
+                // Kırağı: shimmering upper ice-crystal bell partial
+                sub.type = 'sine';
+                sub.frequency.setValueAtTime(fStart * 1.498, now);
+                sub.frequency.exponentialRampToValueAtTime(fEnd * 1.62, now + dur * 0.9);
+                subG.gain.setValueAtTime(0.19, now);
+            } else if (id === 2) {
+                // Yıldırım: rapid FM crackle modulator driving main pitch
+                sub.type = 'sawtooth';
+                sub.frequency.setValueAtTime(68 * pitchRand, now);
+                subG.gain.setValueAtTime(420, now);
+                subG.gain.exponentialRampToValueAtTime(12, now + dur);
+                sub.connect(subG);
+                subG.connect(osc.frequency);
+                sub.start(now);
+                sub.stop(now + dur);
+            } else if (id === 5) {
+                // Obsidyen: gritty volcanic brass-low growl
+                sub.type = 'sawtooth';
+                sub.frequency.setValueAtTime(fStart * 1.5, now);
+                sub.frequency.exponentialRampToValueAtTime(34, now + dur * 0.85);
+                subG.gain.setValueAtTime(0.26, now);
+            } else if (id === 6) {
+                // Şafak: coherent octave laser harmonic lance
+                sub.type = 'triangle';
+                sub.frequency.setValueAtTime(fStart * 0.5, now);
+                sub.frequency.exponentialRampToValueAtTime(fEnd * 0.5, now + dur);
+                subG.gain.setValueAtTime(0.24, now);
+            } else if (id === 7) {
+                // Girdap: 24 Hz bubbling water-current vibrato on oscillator
+                sub.type = 'sine';
+                sub.frequency.setValueAtTime(24 * pitchRand, now);
+                subG.gain.setValueAtTime(55, now);
+                sub.connect(subG);
+                subG.connect(osc.frequency);
+                sub.start(now);
+                sub.stop(now + dur);
+            } else if (id === 9) {
+                // Ayaz: astral fifth chorus shimmer
+                sub.type = 'sine';
+                sub.frequency.setValueAtTime(fStart * 1.503, now);
+                sub.frequency.exponentialRampToValueAtTime(fEnd * 1.503, now + dur);
+                subG.gain.setValueAtTime(0.21, now);
+            }
+            if (id !== 2 && id !== 7) {
+                subG.gain.exponentialRampToValueAtTime(0.001, now + dur);
+                sub.connect(subG);
+                subG.connect(this.masterGain);
+                sub.start(now);
+                sub.stop(now + dur + 0.02);
+            }
+        }
+
+        // 3. Sculpted elemental noise layer using pre-baked noise buffer
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = (id === 5 ? this.explosionNoiseBuffer : this.launchNoiseBuffer) || this.windNode?.buffer;
+        if (noise.buffer) {
+            noise.playbackRate.value = pitchRand;
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = prof.fType;
+            filter.Q.value = prof.q;
+            const nf0 = prof.nf0 * filterRand;
+            const nf1 = prof.nf1 * filterRand;
+            filter.frequency.setValueAtTime(nf0, now);
+            if (id === 4 || id === 7) {
+                filter.frequency.exponentialRampToValueAtTime(nf1, now + dur * 0.45);
+                filter.frequency.exponentialRampToValueAtTime(Math.max(120, nf0 * 0.65), now + dur);
+            } else {
+                filter.frequency.exponentialRampToValueAtTime(Math.max(60, nf1), now + dur * 0.92);
+            }
+
+            const noiseGain = this.ctx.createGain();
+            const nVol = [0.42, 0.24, 0.34, 0.3, 0.44, 0.46, 0.16, 0.42, 0.36, 0.18][id];
+            noiseGain.gain.setValueAtTime(nVol, now);
+            noiseGain.gain.exponentialRampToValueAtTime(0.001, now + Math.min(0.5, dur));
+
+            noise.connect(filter);
+            filter.connect(noiseGain);
+            noiseGain.connect(this.masterGain);
+            noise.start(now);
+            noise.stop(now + Math.min(0.52, dur + 0.02));
+        }
     }
 
-    // Fireball Explosion Sound (Geliştirilmiş tok patlama sesi - pre-baked zero latency)
-    playFireballExplosion() {
+    // Fireball Explosion Sound with per-shot pitch variation & breed elemental accent
+    playFireballExplosion(type = 0) {
         if (!this.initialized || this.isMuted || !this.masterGain) return;
         const now = this.ctx.currentTime;
+        const id = Number.isInteger(type) && type >= 0 && type < 10 ? type : 0;
+        const rand = 0.88 + Math.random() * 0.24;
 
-        // Sub-bass heavy impact boom (Göğsü titreten bas vuruşu)
+        // Sub-bass heavy impact boom
         const subOsc = this.ctx.createOscillator();
         const subGain = this.ctx.createGain();
         subOsc.type = 'sine';
-        subOsc.frequency.setValueAtTime(110, now);
-        subOsc.frequency.exponentialRampToValueAtTime(22, now + 0.55);
-        subGain.gain.setValueAtTime(0.85, now);
-        subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+        const baseSub = id === 5 ? 85 : id === 6 || id === 1 ? 145 : 110;
+        subOsc.frequency.setValueAtTime(baseSub * rand, now);
+        subOsc.frequency.exponentialRampToValueAtTime(22, now + 0.52);
+        subGain.gain.setValueAtTime(id === 5 ? 0.95 : 0.78, now);
+        subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
         subOsc.connect(subGain);
         subGain.connect(this.masterGain);
         subOsc.start(now);
-        subOsc.stop(now + 0.55);
+        subOsc.stop(now + 0.53);
 
-        // Mid-punch triangle wave
+        // Elemental mid/high impact character
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(220, now);
-        osc.frequency.exponentialRampToValueAtTime(35, now + 0.45);
-        gain.gain.setValueAtTime(0.70, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+        osc.type = [1, 6, 9].includes(id) ? 'sine' : id === 2 ? 'square' : 'triangle';
+        const midStart = [220, 960, 740, 260, 320, 165, 880, 290, 410, 520][id] * rand;
+        osc.frequency.setValueAtTime(midStart, now);
+        osc.frequency.exponentialRampToValueAtTime(id === 1 ? 280 : 38, now + 0.42);
+        gain.gain.setValueAtTime(id === 2 ? 0.35 : 0.62, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
         osc.connect(gain);
         gain.connect(this.masterGain);
         osc.start(now);
-        osc.stop(now + 0.48);
+        osc.stop(now + 0.45);
 
-        // Fiery explosive noise blast & crackle from pre-baked buffer
+        // Sculpted noise blast from pre-baked buffer
         const noise = this.ctx.createBufferSource();
         noise.buffer = this.explosionNoiseBuffer || this.windNode.buffer;
+        noise.playbackRate.value = rand;
 
         const filter = this.ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(800, now);
-        filter.frequency.exponentialRampToValueAtTime(80, now + 0.52);
+        filter.type = id === 1 || id === 2 ? 'bandpass' : 'lowpass';
+        filter.frequency.setValueAtTime(([820, 2200, 1900, 900, 1150, 620, 1500, 980, 1300, 1100][id]) * rand, now);
+        filter.frequency.exponentialRampToValueAtTime(90, now + 0.5);
 
         const noiseGain = this.ctx.createGain();
-        noiseGain.gain.setValueAtTime(0.75, now);
-        noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+        noiseGain.gain.setValueAtTime(0.72, now);
+        noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
 
         noise.connect(filter);
         filter.connect(noiseGain);
         noiseGain.connect(this.masterGain);
 
         noise.start(now);
-        noise.stop(now + 0.52);
+        noise.stop(now + 0.51);
     }
 
     // Tree Demolition & Wood Splintering Explosion Sound (Ağaç patlama ve gövde parçalanma sesi)
-    playTreeExplosion() {
+    playTreeExplosion(type = 0) {
         if (!this.initialized || this.isMuted || !this.masterGain) return;
         const now = this.ctx.currentTime;
 
-        // 1. Play base heavy fireball explosion
-        this.playFireballExplosion();
+        // 1. Play base heavy fireball explosion with breed tint
+        this.playFireballExplosion(type);
 
         // 2. High-resonance sharp wood snap & splintering crack
         const snapOsc = this.ctx.createOscillator();

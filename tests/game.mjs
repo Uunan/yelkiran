@@ -267,6 +267,37 @@ try {
         g.shootFireball(new THREE.Vector3(0, 210, 0), new THREE.Vector3(0, 0, -1), 90, g.multiplayer.localId, 'Deneme', 0, false, 6, 1, false);
         g.updateFireballsAndCombat(0.1);
         g.terrain.rings.pop();
+        // Verify consecutive shots of the same breed & hand have organic per-shot animation randomness, yet deterministic per shotId
+        for (const f of g.fireballs) f.active = f.group.visible = false;
+        const burstSigs = new Set();
+        for (let k = 0; k < 4; k++) {
+            g.shootFireball(new THREE.Vector3(0, 140, 0), new THREE.Vector3(0, 0, -1), 65, g.multiplayer.localId, 'Deneme', 0, false, 0, 1, false);
+        }
+        for (const f of g.fireballs.filter((x) => x.active)) {
+            const sample = f.at(55, new THREE.Vector3());
+            burstSigs.add([sample.x, sample.y, f.uniforms.phase.value, f.spinJitter].map((v) => v.toFixed(3)).join('|'));
+        }
+        for (const f of g.fireballs) f.active = f.group.visible = false;
+        g.shootFireball(new THREE.Vector3(0, 140, 0), new THREE.Vector3(0, 0, -1), 65, 'p1', 'A', 0, false, 4, 1, false, 'sync_seed_42');
+        const syncA = g.fireballs.find((x) => x.active).at(60, new THREE.Vector3()).clone();
+        for (const f of g.fireballs) f.active = f.group.visible = false;
+        g.shootFireball(new THREE.Vector3(0, 140, 0), new THREE.Vector3(0, 0, -1), 65, 'p1', 'A', 0, false, 4, 1, false, 'sync_seed_42');
+        const syncB = g.fireballs.find((x) => x.active).at(60, new THREE.Vector3()).clone();
+        const sameSeedSynced = syncA.distanceTo(syncB) < 0.0001;
+
+        // Verify all 10 breeds synthesize distinct shot sounds + per-shot pitch variation without Web Audio errors
+        window.soundSystem.init();
+        const soundTags = new Set();
+        for (let id = 0; id < 10; id++) {
+            window.soundSystem.playFireballLaunch(id, false);
+            window.soundSystem.playFireballExplosion(id);
+            soundTags.add(window.soundSystem.lastLaunchSignature?.tag);
+        }
+        window.soundSystem.playFireballLaunch(0, false);
+        const hz1 = window.soundSystem.lastLaunchSignature.startHz;
+        window.soundSystem.playFireballLaunch(0, false);
+        const hz2 = window.soundSystem.lastLaunchSignature.startHz;
+
         return {
             uniquePaths: signatures.size,
             allTinted,
@@ -276,6 +307,10 @@ try {
             accelOk,
             lit,
             lowFpsHit: targetRing.collected,
+            burstVariety: burstSigs.size === 4,
+            sameSeedSynced,
+            uniqueSounds: soundTags.size === 10,
+            pitchVaried: hz1 !== hz2,
         };
     });
     assert.equal(combatStats.uniquePaths, 10, 'All 10 breeds must have distinct projectile flight trajectories');
@@ -286,7 +321,11 @@ try {
             combatStats.mortarOk &&
             combatStats.accelOk &&
             combatStats.lit &&
-            combatStats.lowFpsHit,
+            combatStats.lowFpsHit &&
+            combatStats.burstVariety &&
+            combatStats.sameSeedSynced &&
+            combatStats.uniqueSounds &&
+            combatStats.pitchVaried,
     );
 
     // 6. Wingbeat-stepped turbo thrust, upstroke speed retention, turn radius & swept ring passage

@@ -812,7 +812,7 @@ class MultiplayerManager {
                     !!data.ulti,
                     data.shotId || '',
                 );
-                if (window.soundSystem) window.soundSystem.playFireballLaunch();
+                if (window.soundSystem) window.soundSystem.playFireballLaunch(data.breed ?? 0, !!data.ulti);
             }
             return;
         }
