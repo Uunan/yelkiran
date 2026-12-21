@@ -2136,12 +2136,24 @@ class Game {
             this.speed -= delta * (0.85 + over * 3.4);
         } else this.speed = THREE.MathUtils.damp(this.speed, targetSpeed, speedLerp * this.agility, delta);
 
+        const skimClearance = 2.6 + 0.9 * this.dragon.breed.size;
+        const isOverWaterPre = rawGroundH < (this.terrain.seaLevel - 0.5);
+        // Smooth water-surface pitch cushion BEFORE computing quaternion & forward vector so pitch never bounces/oscillates!
+        if (isOverWaterPre && altitude < skimClearance + 4.8 && this.pitch < 0.03) {
+            const skimGuard = THREE.MathUtils.smoothstep(skimClearance + 4.8 - altitude, 0, 4.8);
+            const minAllowedPitch = THREE.MathUtils.lerp(-0.75, 0.03, skimGuard * skimGuard);
+            if (this.pitch < minAllowedPitch) {
+                this.pitch = THREE.MathUtils.damp(this.pitch, minAllowedPitch, 14, delta);
+            }
+        }
+
         const euler = new THREE.Euler(this.pitch, this.yaw, this.roll, 'YXZ');
         this.dragon.group.quaternion.setFromEuler(euler);
 
-        // Ground effect aerodynamic cushion: provides subtle natural lift when skimming close to terrain
-        if (altitude < 20.0 && !isDiving && this.verticalSpeed <= 0) {
-            const groundCushion = Math.max(0, (20.0 - altitude) / 20.0) * 3.8;
+        // Smooth continuous aerodynamic ground-effect cushion (no hard boolean step cliff at pitch = -0.12)
+        const diveSuppress = THREE.MathUtils.smoothstep(this.pitch, -0.28, -0.04);
+        if (altitude < 20.0 && diveSuppress > 0.001 && this.verticalSpeed <= 0) {
+            const groundCushion = Math.max(0, (20.0 - altitude) / 20.0) * 3.8 * diveSuppress;
             this.dragon.group.position.y += groundCushion * delta;
         }
 
@@ -2176,14 +2188,13 @@ class Game {
 
         // Ocean wave skimming vs solid terrain touchdown
         if (isOverWater) {
-            // Skim effortlessly over ocean surface without falling into the sea abyss
-            if (this.dragon.group.position.y <= this.terrain.seaLevel + 1.8) {
-                this.dragon.group.position.y = this.terrain.seaLevel + 1.8;
-                // Skimming over ocean waves: gentle natural rebound lift
-                if (this.pitch < 0) {
-                    this.pitch = THREE.MathUtils.lerp(this.pitch, 0.08, delta * 6.0);
-                    this.targetPitch = 0.08;
-                }
+            // Soft spring floor over ocean surface so wings, altitude & camera never clip or hit a sharp 1-frame snap
+            const minSeaY = this.terrain.seaLevel + skimClearance;
+            if (this.dragon.group.position.y < minSeaY) {
+                this.dragon.group.position.y = Math.max(
+                    minSeaY - 0.25,
+                    THREE.MathUtils.damp(this.dragon.group.position.y, minSeaY, 18, delta),
+                );
             }
         } else if (updatedAltitude <= this.clearance+.25) {
             // Smoothly land on solid terrain!
@@ -2321,15 +2332,26 @@ class Game {
         _CAM_UP.set(0, this.camOffset.y, 0);
         _CAM_TARGET.copy(dragonPos).add(_CAM_BACK).add(_CAM_UP);
 
-        const floor=Math.max(this.terrain.seaLevel,this.terrain.getHeight(_CAM_TARGET.x,_CAM_TARGET.z));
-        _CAM_TARGET.y=Math.max(floor+3.5,_CAM_TARGET.y);
-        this.camera.position.lerp(_CAM_TARGET, delta * (this.locomotionMode === 'ground' ? 8.0 : 6.0));
+        const floor = Math.max(this.terrain.seaLevel, this.terrain.getHeight(_CAM_TARGET.x, _CAM_TARGET.z));
+        // Smooth C1 soft-max clearance above water/ground so camera Y never hits a sharp kink
+        const minCamY = floor + 3.6;
+        const diffY = _CAM_TARGET.y - minCamY;
+        _CAM_TARGET.y = minCamY + 0.5 * (diffY + Math.sqrt(diffY * diffY + 1.44));
+        this.camera.position.lerp(_CAM_TARGET, Math.min(1, delta * (this.locomotionMode === 'ground' ? 8.0 : 6.0)));
+
+        // Cinematic Screen Shake from nearby fireball & tree explosions (applied before lookAt, no speed white-noise jitter)
+        if (this.screenShakeIntensity > 0) {
+            const tShake = performance.now() * 0.045;
+            this.camera.position.x += Math.sin(tShake * 1.7) * 0.5 * this.screenShakeIntensity;
+            this.camera.position.y += Math.cos(tShake * 2.3) * 0.5 * this.screenShakeIntensity;
+            this.screenShakeIntensity = Math.max(0, this.screenShakeIntensity - delta * 4.5);
+        }
 
         const lookDist = (this.locomotionMode === 'ground') ? 14 : 22;
         _CAM_LOOK.copy(forward).multiplyScalar(lookDist);
         _CAM_LOOK.add(dragonPos);
         _CAM_LOOK.y += 0.85 * this.dragon.breed.size;
-        this.cameraTarget.lerp(_CAM_LOOK, delta * 7.0);
+        this.cameraTarget.lerp(_CAM_LOOK, Math.min(1, delta * 7.0));
         this.camera.lookAt(this.cameraTarget);
 
         // Dynamic bullet dive camera zoom & speed FOV (+ ultimate dash/leap FOV warp punch)
@@ -2337,24 +2359,8 @@ class Game {
         const speedFactor = Math.min(1.55, this.speed / this.maxSpeed);
         const baseFOV = (this.locomotionMode === 'ground') ? 58 : 60;
         const targetFOV = baseFOV + speedFactor * 20 + this.fovPunch;
-        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFOV, delta * 5.2);
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFOV, Math.min(1, delta * 5.2));
         this.camera.updateProjectionMatrix();
-
-        // Subtle aerodynamic vibration at bullet dive speeds (>140 km/h)
-        if (this.speed > 135 && this.locomotionMode === 'flying') {
-            const shake = (this.speed - 135) * 0.0014;
-            this.camera.position.x += (Math.random() - 0.5) * shake;
-            this.camera.position.y += (Math.random() - 0.5) * shake;
-        }
-
-        // Cinematic Screen Shake from nearby fireball & tree explosions
-        if (this.screenShakeIntensity > 0) {
-            this.camera.position.x += (Math.random() - 0.5) * this.screenShakeIntensity;
-            this.camera.position.y += (Math.random() - 0.5) * this.screenShakeIntensity;
-            this.camera.position.z += (Math.random() - 0.5) * this.screenShakeIntensity;
-            this.screenShakeIntensity = Math.max(0, this.screenShakeIntensity - delta * 4.5);
-        }
-
     }
 
     // Horizontal Compass Bar with Other Players Plotted (30Hz'e kısıldı)
@@ -2482,7 +2488,9 @@ class Game {
 
         const groundHeight = this.terrain.getHeight(this.dragon.group.position.x, this.dragon.group.position.z);
         const effectiveFloor = Math.max(this.terrain.seaLevel, groundHeight);
-        const altitude = Math.max(0, Math.round(this.dragon.group.position.y - effectiveFloor));
+        const rawAlt = Math.max(0, this.dragon.group.position.y - effectiveFloor);
+        this._hudAltSmooth = THREE.MathUtils.damp(this._hudAltSmooth ?? rawAlt, rawAlt, 8, delta || 0.016);
+        const altitude = Math.round(this._hudAltSmooth);
         const altTxt = (this.locomotionMode === 'ground') ? '0' : String(altitude);
         const altEl = document.getElementById('alt-val');
         if (altEl && altEl.textContent !== altTxt) altEl.textContent = altTxt;
@@ -2557,10 +2565,15 @@ class Game {
         }
         this.crosshairEl.style.display = 'block';
 
+        // Sync world & inverse camera matrices before projecting so reticle never lags 1 frame behind camera motion
+        this.dragon.group.updateMatrixWorld();
+        this.camera.updateMatrixWorld();
+        this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
+
         // 3D aim point 160 units along the dragon head's invisible forward ray
         const aimDist = 160;
         const aimPoint = this.dragon.getHeadAimPoint(aimDist);
-        const projected = aimPoint.clone().project(this.camera);
+        const projected = aimPoint.project(this.camera);
 
         let targetX = window.innerWidth * 0.5;
         let targetY = window.innerHeight * 0.5;

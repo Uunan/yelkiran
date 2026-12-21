@@ -489,17 +489,19 @@ class Dragon {
             if (i) panels.push(cloth(wrist, this.sail, 8, 10));
         });
         const inner = cloth(root, this.sail, 6, 6);
-        return (fold, beat, t, bank, dive) => {
+        return (fold, beat, t, bank, dive, skimFlat = 0) => {
             root.rotation.set(
                 0.07 * fold,
                 -1.14 * fold - 0.32 * dive,
                 fold * 0.68 + (1 - fold) * (0.13 + beat * 0.7 + s * bank * 0.21),
                 'YXZ',
             );
+            const rawWrist = Math.sin(t - 1.09);
+            const wristWave = rawWrist < 0 ? rawWrist * (1 - 0.92 * skimFlat) : rawWrist;
             wrist.rotation.set(
                 -0.06,
                 -0.47 * fold - 0.18 * dive,
-                -1.24 * fold + (1 - fold) * 0.42 * Math.sin(t - 1.09),
+                -1.24 * fold + (1 - fold) * (0.42 * wristWave + 0.08 * skimFlat),
                 'YXZ',
             );
             wrist.scale.set(1 - fold * 0.43, 1, 1 - fold * 0.58);
@@ -548,10 +550,11 @@ class Dragon {
     flashHit() {
         this.hit = 0.26;
     }
-    update(dt, speed, boost, bank, pitch, flap, progress, mode, walk = 0) {
+    update(dt, speed, boost, bank, pitch, flap, progress, mode, walk = 0, terrain = null) {
         const { sin, cos, abs } = Math;
         const t = (this.time += dt),
             ground = mode === 'ground';
+        if (terrain) this.terrain = terrain;
 
         // Advance forward-lunge (dash) and skyward-jump (leap) biomechanical phases.
         let dashTuck = 0,
@@ -593,10 +596,26 @@ class Dragon {
         const targetPower = boost || flap || leapClimb > 0.1 || dashFlare > 0.1 || (!ground && f > 0.12) ? 1 : 0.16;
         this.power = THREE.MathUtils.damp(this.power ?? 0.16, targetPower, 5, dt);
         const power = this.power;
-        const beat =
+        let beat =
             sin(this.flapPhase) * power * (1 - dashTuck * 0.8) -
             1.15 * leapThrust -
             0.78 * dashFlare;
+
+        // Surface-skimming wing clearance: shallow the downward stroke & wrist flex near water/ground so wingtips glide cleanly above the surface.
+        let bankLimited = bank;
+        let skimFlat = 0;
+        const surfTerrain = terrain || this.terrain;
+        if (!ground && surfTerrain) {
+            const surfY = Math.max(surfTerrain.seaLevel, surfTerrain.getHeight(this.group.position.x, this.group.position.z));
+            const localAlt = (this.group.position.y - surfY) / Math.max(0.5, this.breed.size);
+            skimFlat = 1 - THREE.MathUtils.smoothstep(localAlt, 2.6, 7.5);
+            if (skimFlat > 0.001) {
+                const minBeat = THREE.MathUtils.lerp(-1.0, -0.02, skimFlat);
+                if (beat < minBeat) beat = minBeat;
+                const maxBank = THREE.MathUtils.lerp(1.2, 0.14, skimFlat);
+                bankLimited = THREE.MathUtils.clamp(bank, -maxBank, maxBank);
+            }
+        }
 
         this.rig.position.z = dashZ;
         this.rig.position.y =
@@ -625,7 +644,7 @@ class Dragon {
         this.hit = Math.max(0, this.hit - dt);
         this.skin.emissive.setRGB(this.hit * 3, 0, 0);
         const wingSweep = Math.max(-0.42, Math.max(0, -pitch) + dashTuck * 1.05 - dashFlare * 0.48 - leapThrust * 0.25);
-        this.wings.forEach((pose) => pose(f, beat, this.flapPhase, bank, wingSweep));
+        this.wings.forEach((pose) => pose(f, beat, this.flapPhase, bankLimited, wingSweep, skimFlat));
         for (const { hip, knee, foot, front, s } of this.legs) {
             const phase = this.stride + (front ? 0 : Math.PI) + (s === 1 ? 0 : Math.PI);
             const lift = run * Math.max(0, cos(phase));

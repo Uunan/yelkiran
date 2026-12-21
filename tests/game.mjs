@@ -468,6 +468,86 @@ try {
     assert(wakeCheck.highSkim < 0.005, 'High-altitude flight must leave water undisturbed');
     assert(wakeCheck.lowSkim > 0.5 && wakeCheck.activeTrailNodes >= 3, 'Low skimming must generate subtle water wake & trail');
 
+    // 7c. Low-water skimming stability: zero pitch/camera oscillation, zero wing underwater clipping, 60Hz reflection sync
+    const skimStability = await page.evaluate(() => {
+        const g = game;
+        g.dragonColors.type = 0;
+        g.applyCustomization();
+        g.locomotionMode = 'flying';
+        g.dragon.fold = 0;
+        g.yaw = 0;
+        g.roll = g.targetRoll = 0;
+        g.pitch = -0.32;
+        g.targetPitch = -0.32;
+        g.speed = 155;
+        g.stamina = 100;
+        g.dragon.group.position.set(0, g.terrain.seaLevel + 5.5, -150);
+        g.camera.position.set(0, g.terrain.seaLevel + 11, -126);
+        g.cameraTarget.set(0, g.terrain.seaLevel + 5, -172);
+        g.keys['KeyS'] = true;
+        g.keys['Space'] = true;
+
+        const ys = [],
+            pitches = [],
+            camYs = [];
+        let minWingWorldY = Infinity;
+        let reflUpdates = 0;
+        const origSetTarget = g.renderer.setRenderTarget.bind(g.renderer);
+        g.renderer.setRenderTarget = (rt) => {
+            if (rt === g.weather.reflection) reflUpdates++;
+            return origSetTarget(rt);
+        };
+
+        const tmpV = new THREE.Vector3();
+        try {
+            for (let i = 0; i < 90; i++) {
+                g.stamina = 100;
+                g.updatePhysics(1 / 60);
+                g.updateCamera(1 / 60);
+                g.updateCrosshair(1 / 60);
+                g.weather.update(1 / 60);
+                g.weather.render();
+                if (i >= 45) {
+                    ys.push(g.dragon.group.position.y);
+                    pitches.push(g.pitch);
+                    camYs.push(g.camera.position.y);
+                    g.dragon.group.updateMatrixWorld(true);
+                    g.dragon.rig.traverse((o) => {
+                        if (o.isMesh && o.geometry?.attributes?.position) {
+                            const arr = o.geometry.attributes.position;
+                            for (let k = 0; k < arr.count; k += 7) {
+                                tmpV.fromBufferAttribute(arr, k).applyMatrix4(o.matrixWorld);
+                                if (tmpV.y < minWingWorldY) minWingWorldY = tmpV.y;
+                            }
+                        }
+                    });
+                }
+            }
+        } finally {
+            g.renderer.setRenderTarget = origSetTarget;
+            g.keys['KeyS'] = false;
+            g.keys['Space'] = false;
+        }
+
+        const maxSecondDiff = (arr) => {
+            let m = 0;
+            for (let i = 1; i < arr.length - 1; i++) {
+                m = Math.max(m, Math.abs(arr[i + 1] - 2 * arr[i] + arr[i - 1]));
+            }
+            return m;
+        };
+        return {
+            reflUpdates,
+            minWingAboveSea: minWingWorldY - g.terrain.seaLevel,
+            pitchJitter: maxSecondDiff(pitches),
+            dragonYJitter: maxSecondDiff(ys),
+            camYJitter: maxSecondDiff(camYs),
+        };
+    });
+    assert.equal(skimStability.reflUpdates, 90, 'Low flight over water must update planar reflection every single frame');
+    assert(skimStability.minWingAboveSea > 0.05, 'Dragon wings must skim cleanly above water without clipping underwater');
+    assert(skimStability.pitchJitter < 0.008 && skimStability.dragonYJitter < 0.025 && skimStability.camYJitter < 0.02, 'Low water skimming must be completely free of pitch/camera oscillation');
+
     await page.close();
 
     // 8. Mobile touch viewport
