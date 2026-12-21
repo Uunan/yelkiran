@@ -10,6 +10,11 @@ class Weather {
         this.mirror = new THREE.PerspectiveCamera();
         this.reflection = new THREE.WebGLRenderTarget(innerWidth < 760 ? 320 : 640, 360);
         this.clip = [new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.sea + 0.1)];
+        this._wakeCursor = 0;
+        this._wakeTimer = 0;
+        this._lastWakeX = Infinity;
+        this._lastWakeZ = Infinity;
+        const wakeTrailInit = Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, -99, 0));
         const common = (this.uniforms = {
             sun: { value: new THREE.Vector3() },
             haze: { value: new THREE.Color() },
@@ -17,8 +22,11 @@ class Weather {
             lightTint: { value: new THREE.Color() },
             time: { value: 0 },
             daylight: { value: 1 },
-            shots:{ value:[new THREE.Vector4(),new THREE.Vector4()] },
-            shotColor:{value:[new THREE.Color(),new THREE.Color()]},
+            shots: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+            shotColor: { value: [new THREE.Color(), new THREE.Color()] },
+            wakeHead: { value: new THREE.Vector4(0, 0, 0, -1) },
+            wakeMeta: { value: new THREE.Vector4(0, 0, 0, 1) },
+            wakeTrail: { value: wakeTrailInit },
         });
         const noise = `
             float hash(vec2 p) {
@@ -86,6 +94,7 @@ class Weather {
                     gl_Position=projectionMatrix*viewMatrix*w;
                 }`,
             fragmentShader: `uniform sampler2D reflection; uniform vec4 shots[2]; uniform vec3 shotColor[2];
+                uniform vec4 wakeHead, wakeMeta, wakeTrail[6];
                 uniform vec3 sun,haze,lightTint;
                 uniform float daylight,time;
                 varying vec4 uvMirror;varying vec3 world;
@@ -96,12 +105,76 @@ class Weather {
                     vec2 p=world.xz*vec2(.087,.18);
                     vec2 ripple=vec2(field(p+time*.29),field(p.yx*1.9-time*.43))-.5;
                     ripple+=.16*sin(p.yx+time*.84);
+
+                    // Minimal, physically grounded aerodynamic water wake when skimming low over the surface.
+                    vec2 toHead=world.xz-wakeHead.xy;
+                    float headDistSq=dot(toHead,toHead);
+                    vec2 wakeGrad=vec2(0.);
+                    if(headDistSq<15625.){
+                        float skim=wakeMeta.x;
+                        if(skim>.002){
+                            vec2 fwd=wakeHead.zw;
+                            vec2 right=vec2(-fwd.y,fwd.x);
+                            float along=-dot(toHead,fwd);
+                            float side=dot(toHead,right);
+                            float across=abs(side);
+                            float span=wakeMeta.w;
+                            float spd=wakeMeta.y;
+
+                            // Delicate Kelvin V-wake parting outward beneath & behind the wings
+                            float kelvinSlope=.31+.09*spd;
+                            float arm=across-(1.8*span+max(0.,along)*kelvinSlope);
+                            float envAlong=smoothstep(-5.,2.,along)*exp(-max(0.,along)*.036);
+                            float wArm=1.75+max(0.,along)*.065;
+                            float vEnv=exp(-(arm*arm)/(wArm*wArm))*envAlong*skim*(.4+.6*spd);
+                            // Two fine harmonic wavelets along the V-arm
+                            float vWave=(cos(arm*3.4-time*6.2)+.45*cos(arm*6.4-time*9.5))*vEnv;
+                            vec2 vDir=normalize(right*(side>=0.?1.:-1.)-fwd*kelvinSlope);
+                            wakeGrad+=vDir*(vWave*.34);
+
+                            // Subtle wingbeat pressure ripples right beneath chest & left/right wings
+                            for(int w=-1;w<=1;w++){
+                                vec2 center=wakeHead.xy+right*(float(w)*4.2*span)-fwd*(w==0?0.:1.2);
+                                vec2 dW=world.xz-center;
+                                float rW=length(dW)+.2;
+                                float wStrength=(w==0?.75:.55*(.4+.6*wakeMeta.z));
+                                float washEnv=exp(-rW/max(4.,5.2*span))*skim*wStrength;
+                                float washWave=sin(rW*3.6-time*8.2)*washEnv;
+                                wakeGrad+=(dW/rW)*(washWave*.19);
+                            }
+                        }
+                        // Fading world-anchored wake rings trailing along curved low-altitude flight paths
+                        for(int i=0;i<6;i++){
+                            vec4 node=wakeTrail[i];
+                            float age=time-node.z;
+                            if(node.w>.002 && age>0. && age<3.1){
+                                vec2 rel=world.xz-node.xy;
+                                float dSq=dot(rel,rel);
+                                if(dSq<2400.){
+                                    float r=sqrt(dSq+.15);
+                                    float front=2.2+age*6.4;
+                                    float band=1.65+age*.78;
+                                    float life=1.-age/3.1;
+                                    float env=exp(-((r-front)*(r-front))/(band*band))*life*life*node.w;
+                                    float w=sin((r-front)*3.4)*env;
+                                    wakeGrad+=(rel/r)*(w*.21);
+                                }
+                            }
+                        }
+                    }
+
+                    ripple+=wakeGrad;
                     vec3 n=normalize(vec3(ripple.x*.34,1.,ripple.y*.31));
                     vec2 q=uvMirror.xy/uvMirror.w*.5+.5;
-                    vec3 reflected=texture2D(reflection,clamp(q+ripple*vec2(.017,.044),.002,.998)).rgb;
-                    float fresnel=.26+.73*pow(1.-clamp(dot(v,n),0.,1.),3.);
+                    vec3 reflected=texture2D(reflection,clamp(q+ripple*vec2(.017,.044)+wakeGrad*vec2(.012,.024),.002,.998)).rgb;
+                    vec2 sunHoriz=normalize(sun.xz+vec2(.0001));
+                    float wakeSlope=clamp(dot(wakeGrad,sunHoriz)*1.7,-1.,1.);
+                    float fresnel=clamp(.26+.73*pow(1.-clamp(dot(v,n),0.,1.),3.)+wakeSlope*.075,0.,1.);
                     vec3 deep=mix(vec3(.018,.065,.12),vec3(.035,.36,.37),daylight);
                     vec3 color=mix(deep,reflected,fresnel);
+                    // Paired natural water trough depth & delicate sky-glint on wave slopes (no artificial foam)
+                    color*=1.-max(0.,-wakeSlope)*.085;
+                    color+=mix(haze,vec3(.88,.95,1.),.4)*(max(0.,wakeSlope)*.065);
                     for(int i=0;i<2;i++){
                         vec3 l=shots[i].xyz-world;
                         float falloff=max(0.,1.-length(l)/68.);
@@ -182,6 +255,38 @@ class Weather {
         studioLight.intensity = this.game.isMenuStudio ? 2.28 : 0.51;
         studioLight.position.copy(pos).lerp(this.game.camera.position, 0.42);
         studioLight.position.y += 5;
+
+        // Update minimal low-altitude water wake uniforms when flying near the water surface.
+        const groundY = terrain.getHeight(pos.x, pos.z);
+        const overWater = !this.game.isMenuStudio && groundY < this.sea - 0.35;
+        const altAboveSea = pos.y - this.sea;
+        const rawSkim = overWater && altAboveSea < 22 ? 1 - THREE.MathUtils.clamp((altAboveSea - 1.8) / 20.2, 0, 1) : 0;
+        const sizeScale = THREE.MathUtils.clamp(0.78 + 0.3 * (dragon.breed?.size || 1), 0.75, 1.3);
+        const targetSkim = Math.pow(rawSkim, 1.7) * sizeScale;
+        this._skim = THREE.MathUtils.damp(this._skim || 0, targetSkim, 9, dt || 0.016);
+
+        const yaw = this.game.yaw || 0;
+        const fwdX = -Math.sin(yaw);
+        const fwdZ = -Math.cos(yaw);
+        const speedNorm = THREE.MathUtils.clamp((this.game.speed || 0) / 110, 0, 1.15);
+        const wingPush = 0.5 + 0.5 * Math.max(0, -Math.cos(dragon.flapPhase || 0));
+        u.wakeHead.value.set(pos.x, pos.z, fwdX, fwdZ);
+        u.wakeMeta.value.set(this._skim, speedNorm, wingPush, sizeScale);
+
+        this._wakeTimer += dt;
+        const movedSq = (pos.x - this._lastWakeX) ** 2 + (pos.z - this._lastWakeZ) ** 2;
+        if (this._skim > 0.04 && (this._wakeTimer >= 0.13 || movedSq >= 22)) {
+            this._wakeTimer = 0;
+            this._lastWakeX = pos.x;
+            this._lastWakeZ = pos.z;
+            u.wakeTrail.value[this._wakeCursor].set(
+                pos.x,
+                pos.z,
+                this.clock,
+                this._skim * (0.65 + 0.35 * wingPush),
+            );
+            this._wakeCursor = (this._wakeCursor + 1) % 6;
+        }
     }
     render() {
         const { camera, scene, renderer } = this.game;

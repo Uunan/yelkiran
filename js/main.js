@@ -2160,9 +2160,9 @@ class Game {
         const updatedAltitude = this.dragon.group.position.y - effectiveLandingFloor;
         const isOverWater = updatedGroundH < (this.terrain.seaLevel - 0.5);
 
-        // Aerodynamic downwash dust puffs or water spray stirred by wing beats when skimming low
+        // Aerodynamic downwash dust puffs when skimming low over solid ground (water uses real surface ripples in Weather)
         // (ölçekli: yere yakınlık arttıkça daha sık — ama kare başına en fazla 1)
-        if (updatedAltitude < 15.0 && (isAutoFlapping || groundProximity > 0.35)) {
+        if (!isOverWater && updatedAltitude < 15.0 && (isAutoFlapping || groundProximity > 0.35)) {
             this._downwashAcc = (this._downwashAcc || 0) + delta * (0.25 + groundProximity * 0.75) * 20;
             if (this._downwashAcc >= 1) {
                 this._downwashAcc = 0;

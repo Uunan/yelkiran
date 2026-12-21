@@ -402,6 +402,33 @@ try {
     assert.equal(worldStats.chunkCount, 49);
     assert(worldStats.geoDelta <= 10, 'Chunk region transitions must dispose pruned geometries cleanly');
 
+    // 7b. Minimal low-altitude water wake: zero at high altitude, active V-wake + trail when skimming water
+    const wakeCheck = await page.evaluate(() => {
+        const g = game,
+            w = g.weather;
+        g.isMenuStudio = false;
+        g.locomotionMode = 'flying';
+        g.speed = 82;
+        g.yaw = 0;
+        // High over fjord water (z = -180, seaLevel = 18)
+        g.dragon.group.position.set(0, 68, -180);
+        for (let i = 0; i < 20; i++) w.update(0.05);
+        const highSkim = w.uniforms.wakeMeta.value.x;
+
+        // Skimming 2.6 m above water surface
+        for (const dp of g.dustParticles) dp.mesh.visible = false;
+        g.dragon.group.position.set(0, w.sea + 2.6, -180);
+        for (let i = 0; i < 16; i++) {
+            g.dragon.group.position.z -= 4;
+            w.update(0.05);
+        }
+        const lowSkim = w.uniforms.wakeMeta.value.x;
+        const activeTrailNodes = w.uniforms.wakeTrail.value.filter((v) => v.w > 0.05).length;
+        return { highSkim, lowSkim, activeTrailNodes };
+    });
+    assert(wakeCheck.highSkim < 0.005, 'High-altitude flight must leave water undisturbed');
+    assert(wakeCheck.lowSkim > 0.5 && wakeCheck.activeTrailNodes >= 3, 'Low skimming must generate subtle water wake & trail');
+
     await page.close();
 
     // 8. Mobile touch viewport
